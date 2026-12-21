@@ -939,15 +939,21 @@ function renderCards(body) {
   function dateLi(n) { return cardItem(n.label, "Response gives " + n.said.join(", ") + "; the chart has it on " + n.found.join(", ") + ". " + n.snip, n.targets, ix); }
   body.append(el("h2", { class: "section-title", text: "Evidence cards" }),
     el("p", { class: "small muted", style: "margin:-4px 0 12px", text: "Worked out automatically by matching the two responses against the chart. They show what each response mentions and what could not be matched; they do not say which response is right. Click an item to see it in the chart." }));
-  function row(title, a, b) { body.append(el("div", { class: "cardrow" }, [el("p", { text: title }), el("div", { class: "cards" }, [a, b])])); }
+  var shown = 0;
+  function row(title, a, b, nA, nB) {
+    if (!nA && !nB) return;                    // nothing in either response: leave the pair out
+    shown++;
+    body.append(el("div", { class: "cardrow" }, [el("p", { text: title }), el("div", { class: "cards" }, [a, b])]));
+  }
   row("Mentioned in only one response",
-    card("A", "Only in Response A", "", ev.onlyA, factLi), card("B", "Only in Response B", "", ev.onlyB, factLi));
+    card("A", "Only in Response A", "", ev.onlyA, factLi), card("B", "Only in Response B", "", ev.onlyB, factLi), ev.onlyA.length, ev.onlyB.length);
   row("Not found in the chart",
     card("A", "Response A", "Check these: many are recommendations, calculations or general knowledge rather than errors.", ev.missA, missLi),
-    card("B", "Response B", "Check these: many are recommendations, calculations or general knowledge rather than errors.", ev.missB, missLi));
+    card("B", "Response B", "Check these: many are recommendations, calculations or general knowledge rather than errors.", ev.missB, missLi), ev.missA.length, ev.missB.length);
   row("In the chart, but on a different date",
     card("A", "Response A", "The value is in the chart, but not on the date the response gives. Check which is right.", ev.dateA, dateLi),
-    card("B", "Response B", "The value is in the chart, but not on the date the response gives. Check which is right.", ev.dateB, dateLi));
+    card("B", "Response B", "The value is in the chart, but not on the date the response gives. Check which is right.", ev.dateB, dateLi), ev.dateA.length, ev.dateB.length);
+  if (!shown) body.append(el("p", { class: "muted", text: "No differences were found between the two responses, and nothing in either could not be matched to the chart." }));
 }
 
 /* ===================== right pane ===================== */
