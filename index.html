@@ -180,7 +180,7 @@ mark.focus{background:#fdba74;outline:2px solid #fb923c;border-radius:2px}
 .card .item{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 10px;font-size:13px}
 .card button.item:hover{background:var(--accent-soft)}
 .card button.item.cur{background:#ffedd5}
-.card .item b{font-weight:600}
+.card .item .desc{display:block;color:var(--ink)}
 .card .item .sub{display:block;font-size:12px;color:var(--ink3)}
 .card .none{padding:8px 10px;font-size:13px;color:var(--ink3)}
 .cardrow{margin-bottom:14px}
@@ -191,6 +191,24 @@ mark.focus{background:#fdba74;outline:2px solid #fb923c;border-radius:2px}
 #toast .view{background:#fff;color:#111827}
 #toast .x{background:transparent;color:#d1d5db}
 .badge{display:inline-block;background:#f97316;color:#fff;border-radius:999px;font-size:10.5px;font-weight:700;padding:0 6px;margin-left:6px;vertical-align:1px}
+
+/* rater guide */
+#guide{max-width:880px;margin:0 auto;padding:18px 20px 40px;overflow:auto;height:calc(100vh - 36px - 78px)}
+#guide .gcard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px 24px}
+#guide h1{font-size:21px;margin:0 0 4px}
+#guide h2{font-size:15px;margin:18px 0 6px}
+#guide p,#guide li{font-size:14px;line-height:1.5}
+#guide p{margin:0 0 8px}
+#guide ol,#guide ul{margin:0 0 6px;padding-left:22px}
+#guide li{margin:2px 0}
+#guide .two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}
+#guide .two div{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+#guide .two h3{font-size:13px;margin:0 0 4px}
+#guide .go-btn{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:8px 18px;font-weight:600;font-size:14px}
+#guide .fact-eg{color:#1d4ed8}
+#guide .go{margin-top:18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+@media (max-width:700px){#guide .two{grid-template-columns:1fr}}
+.ctab.guide{font-weight:600}
 </style>
 </head>
 <body>
@@ -209,6 +227,12 @@ mark.focus{background:#fdba74;outline:2px solid #fb923c;border-radius:2px}
   <div id="casebar">
     <div class="row"><b id="casecount"></b><span id="progress" class="small muted"></span></div>
     <div id="casetabs" role="tablist" aria-label="Cases"></div>
+  </div>
+  <div id="guide" hidden>
+    <div class="gcard">
+      <div id="guide-body"></div>
+      <div class="go"><button type="button" class="go-btn" id="guide-go">Start rating</button><span class="small muted" id="guide-note"></span></div>
+    </div>
   </div>
   <div id="main">
     <section class="pane" id="chart" aria-label="Patient chart">
@@ -334,7 +358,7 @@ function markdown(src) {
 
 /* ===================== state ===================== */
 var CFG = null, TOKEN = null, EMAIL = null, DATA = null;
-var KEYS = [], CUR = null, started = false, busy = false, failing = false, lastSent = {};
+var KEYS = [], CUR = null, GUIDE = false, started = false, busy = false, failing = false, lastSent = {};
 var P = "fr2-", OUTBOX = P + "outbox";
 var LABELS = { p01: "Next step after visit", p02: "Pre-visit brief", p03: "Specialist review", p04: "Medication review", p05: "eConsult" };
 var SCALE = ["A much better", "A moderately better", "A slightly better", "A negligibly better",
@@ -427,7 +451,13 @@ function start(res) {
   setStatus(PREVIEW ? "Preview copy · no sign-in · answers stay in this browser and are not sent anywhere" : "Signed in as " + EMAIL + " · all changes saved");
   var want = (/[#&]c=(\w+)/.exec(location.hash) || [])[1];
   var first = KEYS.filter(function (c) { return !getDone(c); })[0] || KEYS[0];
-  openCase(want && DATA.cases[want] ? want : (ls(P + "last") && DATA.cases[ls(P + "last")] ? ls(P + "last") : first));
+  CUR = want && DATA.cases[want] ? want : (ls(P + "last") && DATA.cases[ls(P + "last")] ? ls(P + "last") : first);
+  $("guide-go").addEventListener("click", function () {
+    ls(P + "guide-seen", "1");
+    openCase(getDone(CUR) ? (KEYS.filter(function (c) { return !getDone(c); })[0] || CUR) : CUR);
+  });
+  if (DATA.guide_html) $("guide-body").innerHTML = DATA.guide_html;   // served only after sign-in
+  if (DATA.guide_html && (/guide/.test(location.hash) || (!ls(P + "guide-seen") && !want))) openGuide(); else openCase(CUR);
   setInterval(tick, 3000);
   if (!PREVIEW) window.addEventListener("beforeunload", function (e) { if (pending()) { e.preventDefault(); e.returnValue = ""; } });
   setupDivider();
@@ -476,7 +506,16 @@ function tick() {
 }
 
 /* ===================== cases ===================== */
+function openGuide() {
+  GUIDE = true; $("guide").hidden = false; $("main").hidden = true;
+  try { history.replaceState(null, "", "#guide"); } catch (e) {}
+  var any = KEYS.some(function (c) { return getDone(c) || hasContent(getDraft(c)); });
+  $("guide-go").textContent = any ? "Back to case " + (KEYS.indexOf(CUR) + 1) : "Start rating";
+  $("guide-note").textContent = any ? "" : "5 cases. Your progress is saved as you go.";
+  $("guide").scrollTop = 0; renderCaseBar();
+}
 function openCase(c) {
+  GUIDE = false; $("guide").hidden = true; $("main").hidden = false;
   CUR = c; ls(P + "last", c);
   try { history.replaceState(null, "", "#c=" + c); } catch (e) {}
   view.q = ""; $("search").value = ""; clearFocus();
@@ -485,13 +524,14 @@ function openCase(c) {
 }
 function renderCaseBar() {
   var done = KEYS.filter(function (c) { return getDone(c); }).length;
-  $("casecount").textContent = "First-round rating · case " + (KEYS.indexOf(CUR) + 1) + " of " + KEYS.length;
+  $("casecount").textContent = GUIDE ? "First-round rating · rater guide" : "First-round rating · case " + (KEYS.indexOf(CUR) + 1) + " of " + KEYS.length;
   $("progress").textContent = done + " of " + KEYS.length + " done · your progress is saved as you go";
   var bar = $("casetabs"); bar.textContent = "";
+  if (DATA.guide_html) bar.append(el("button", { type: "button", role: "tab", "aria-selected": GUIDE ? "true" : "false", class: "ctab guide" + (GUIDE ? " on" : ""), text: "Guide", onclick: openGuide }));
   KEYS.forEach(function (c, i) {
     var st = caseStatus(c);
     bar.append(el("button", { type: "button", role: "tab", "aria-selected": c === CUR ? "true" : "false",
-      class: "ctab " + (c === CUR ? "on" : st), onclick: function () { openCase(c); } },
+      class: "ctab " + (c === CUR && !GUIDE ? "on" : st), onclick: function () { openCase(c); } },
       [el("b", { text: (i + 1) + ". " }), label(c), el("span", { class: "st", text: st === "done" ? "✓ done" : st === "started" ? "· in progress" : "" })]));
   });
 }
@@ -1062,18 +1102,53 @@ function evidence(c) {
     dateA: uniqNotes(out.A, "otherdate"), dateB: uniqNotes(out.B, "otherdate"), ix: ix
   });
 }
+/* one short line saying what an evidence-card item is, e.g. "Calcium 10.2 mg/dL (Internal Medicine, 15 Jan 2024)" */
+function capFirst(t) { t = String(t || "").trim(); return t.charAt(0).toUpperCase() + t.slice(1); }
+function lineName(find) {
+  var m = /^[-*#\s]*([A-Za-z][^:]{1,60}):\s*([^(]+)/.exec(find || "");
+  return m && /\d/.test(m[2]) ? { name: m[1].trim(), val: m[2].trim().replace(/[.,;]+$/, "") } : null;
+}
+function shortName(n) {
+  var ab = /\(([^)]{1,12})\)/.exec(n); if (ab && n.length > 22) return ab[1];
+  return capFirst(n.replace(/^(serum|plasma|whole blood)\s+/i, "").replace(/\s*\([^)]*\)/g, ""));
+}
+function leadWords(text, token, n) {
+  text = String(text || "").replace(/^…/, "").replace(/^[-*#\s]+/, ""); var i = text.indexOf(token); if (i < 0) return "";
+  var pre = text.slice(0, i).split(/[;:(\n•]|\.\s|,\s|\s(?:and|or|but|with)\s/i).pop(), joined = /[-–\/]$/.test(pre);
+  var w = pre.trim().split(/\s+/).filter(Boolean).slice(-n).join(" ").replace(/^(and|or|but|to|with|then)\s+/i, "");
+  return w ? w + (joined ? "" : " ") : "";
+}
+function wordsUpTo(t, n) { var w = String(t).trim().split(/\s+/); return w.length > n ? w.slice(0, n).join(" ") + "…" : t; }
+function describeFact(f, ix) {
+  var t = f.targets[0], d = ix.docs[t.doc], where = d.name + (d.date ? ", " + fmtDate(d.date) : "");
+  if (f.kind === "value") {
+    var ln = lineName(t.find), num = String(f.num || "").replace(/,/g, "");
+    if (ln && num && numRe(num).test(ln.val.replace(/,/g, ""))) return shortName(ln.name) + " " + ln.val + " (" + where + ")";
+    var lead = leadWords(t.find, num, 4) || leadWords(f.snip, f.text, 3);
+    if (ln && !lead) lead = shortName(ln.name) + " ";
+    if (ln && lead && lead.toLowerCase().indexOf(shortName(ln.name).toLowerCase()) < 0) lead = shortName(ln.name) + ", " + lead;
+    var head = !ln && /^[-*#\s]*([A-Z][^:]{1,30}):/.exec(t.find || "");
+    if (head && lead.toLowerCase().indexOf(head[1].toLowerCase()) < 0) lead = head[1] + ", " + lead;
+    return capFirst(lead + f.text) + " (" + where + ")";
+  }
+  if (f.kind === "date") { var nm = d.name.split(" · "); return nm[0] + (d.date ? " note, " + fmtDate(d.date) : "") + (nm[1] ? " (today)" : ""); }
+  if (f.kind === "problem") return capFirst(f.text) + " (" + where + ")";
+  if (f.kind === "drug") return capFirst(t.find ? wordsUpTo(t.find.replace(/^[-*#\s]+/, ""), 8) : f.text) + " (" + where + ")";
+  if (f.kind === "quote") return "Quote: \u201c" + wordsUpTo(f.text.replace(/^["\u201c]|[,.;:]?["\u201d]?[,.;:]?$/g, ""), 8) + "\u201d (" + where + ")";
+  return capFirst(f.text) + " (" + where + ")";
+}
 function cardItem(main, sub, targets, ix) {
   var li = el("li");
   if (targets && targets.length) {
     var b = el("button", { type: "button", class: "item", "data-label": main, title: "Show in chart: " + describeTarget(ix, targets[0]) + (targets.length > 1 ? " (+" + (targets.length - 1) + " more)" : "") },
-      [el("b", { text: main }), sub ? el("span", { class: "sub", text: sub }) : null]);
+      [el("span", { class: "desc", text: main }), sub ? el("span", { class: "sub", text: sub }) : null]);
     b._targets = targets; b._i = -1;
     b.addEventListener("click", function () {
       b._i = (b._i + 1) % b._targets.length; showInChart(b, b._targets, b._i);
       var d = getDraft(CUR); if (!getDone(CUR)) { d.cardClicks = (d.cardClicks || 0) + 1; setDraft(CUR, d); }
     });
     li.append(b);
-  } else li.append(el("div", { class: "item" }, [el("b", { text: main }), sub ? el("span", { class: "sub", text: sub }) : null]));
+  } else li.append(el("div", { class: "item" }, [el("span", { class: "desc", text: main }), sub ? el("span", { class: "sub", text: sub }) : null]));
   return li;
 }
 function card(side, title, why, items, toLi) {
@@ -1086,9 +1161,17 @@ function card(side, title, why, items, toLi) {
 function renderCards(body) {
   var ev = evidence(CUR), ix = ev.ix;
   var KIND = { value: "Value", date: "Date", drug: "Drug", problem: "Diagnosis", quote: "Quote" };
-  function factLi(f) { var t = f.targets[0], d = ix.docs[t.doc]; return cardItem(f.text, KIND[f.kind] + " · " + (t.find ? t.find.replace(/^[-#\s]+/, "").slice(0, 110) : d.name) + " (" + d.name + (d.date ? ", " + fmtDate(d.date) : "") + ")", f.targets, ix); }
-  function missLi(n) { return cardItem(n.label, n.why + " " + n.snip, null, ix); }
-  function dateLi(n) { return cardItem(n.label, "Response gives " + n.said.join(", ") + "; the chart has it on " + n.found.join(", ") + ". " + n.snip, n.targets, ix); }
+  function place(t) { var d = ix.docs[t.doc]; return d.name + (d.date ? ", " + fmtDate(d.date) : ""); }
+  function factLi(f) { return cardItem(describeFact(f, ix), "", f.targets, ix); }
+  function missLi(n) {
+    var what = n.kind === "date" ? n.label : (leadWords(n.snip, n.label, 3) + n.label);
+    return cardItem(capFirst(what) + (n.kind === "date" ? ": no visit or note then" : ": no match in the chart"), "", null, ix);
+  }
+  function dateLi(n) {
+    var ln = n.targets && n.targets[0] && lineName(n.targets[0].find);
+    var what = ln ? shortName(ln.name) + " " + n.label : leadWords(n.snip, n.label, 3) + n.label;
+    return cardItem(capFirst(what) + ": response says " + n.said.join(", ") + "; chart has " + n.found.join(", "), "", n.targets, ix);
+  }
   body.append(el("h2", { class: "section-title", text: "Evidence cards" }),
     el("p", { class: "small muted", style: "margin:-4px 0 12px", text: "Worked out automatically by matching the two responses against the chart. They show what each response mentions and what could not be matched; they do not say which response is right. Click an item to see it in the chart." }));
   var shown = 0;
