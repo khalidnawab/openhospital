@@ -356,6 +356,19 @@ function label(c) { return LABELS[c] || c; }
 function gateMsg(text, extra) { $("gate").hidden = false; $("gate-msg").textContent = text; $("gate-extra").textContent = extra || ""; }
 function setStatus(text, warn) { $("status").textContent = text; $("statusbar").classList.toggle("warn", !!warn); }
 
+var PREVIEW = !!window.__PREVIEW_DATA;
+if (PREVIEW) {
+  P = "fr2-preview-"; OUTBOX = P + "outbox";
+  setTimeout(function () {
+    start({ ok: true, email: "preview", data: window.__PREVIEW_DATA, drafts: {}, done: {} });
+    var reset = el("button", { type: "button", class: "btn", text: "Reset preview", onclick: function () {
+      if (!confirm("Clear all answers in this preview?")) return;
+      Object.keys(localStorage).forEach(function (k) { if (k.indexOf(P) === 0) localStorage.removeItem(k); });
+      location.hash = ""; location.reload();
+    } });
+    $("statusbar").append(reset);
+  }, 0);
+} else
 fetch("config.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (c) {
   CFG = c || {};
   setStatus("Not signed in");
@@ -408,12 +421,12 @@ function start(res) {
   });
   started = true;
   $("gate").hidden = true; $("app").hidden = false;
-  setStatus("Signed in as " + EMAIL + " · all changes saved");
+  setStatus(PREVIEW ? "Preview copy · no sign-in · answers stay in this browser and are not sent anywhere" : "Signed in as " + EMAIL + " · all changes saved");
   var want = (/[#&]c=(\w+)/.exec(location.hash) || [])[1];
   var first = KEYS.filter(function (c) { return !getDone(c); })[0] || KEYS[0];
   openCase(want && DATA.cases[want] ? want : (ls(P + "last") && DATA.cases[ls(P + "last")] ? ls(P + "last") : first));
   setInterval(tick, 3000);
-  window.addEventListener("beforeunload", function (e) { if (pending()) { e.preventDefault(); e.returnValue = ""; } });
+  if (!PREVIEW) window.addEventListener("beforeunload", function (e) { if (pending()) { e.preventDefault(); e.returnValue = ""; } });
   setupDivider();
 }
 
@@ -436,6 +449,7 @@ function handle(res, onOk) {
 }
 function offline() { busy = false; setStatus("Couldn't reach the server. Your work is kept here and will be sent when the connection is back.", true); }
 function tick() {
+  if (PREVIEW) { var ob = jget(OUTBOX) || []; if (ob.length) ls(OUTBOX, "[]"); return; }
   if (!started || busy || failing) return;
   var ob = jget(OUTBOX) || [];
   if (ob.length) {
