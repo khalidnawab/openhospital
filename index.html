@@ -135,6 +135,15 @@ details.prompt .pre{margin-top:8px;background:#fff;border:1px solid var(--line);
 .done td{border-bottom:1px solid var(--line);padding:5px 4px;vertical-align:top}
 .done td:first-child{color:var(--ink2);width:40%}
 .next{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:8px 18px;font-weight:600}
+
+/* facts linked to the chart */
+a.fact{color:inherit;text-decoration:underline dotted #6366f1;text-decoration-thickness:1.5px;text-underline-offset:3px;cursor:pointer;border-radius:2px}
+a.fact:hover,a.fact:focus{background:var(--accent-soft);outline:none}
+a.fact.cur{background:#ffedd5}
+.factnote{font-size:12px;color:var(--ink3);text-align:center;margin:-4px 0 10px}
+mark.focus{background:#fdba74;outline:2px solid #fb923c;border-radius:2px}
+.matchbar{position:sticky;top:-12px;z-index:2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:4px 8px;margin-bottom:10px;font-size:12.5px}
+.matchbar b{font-weight:600}
 </style>
 </head>
 <body>
@@ -406,8 +415,7 @@ function tick() {
 function openCase(c) {
   CUR = c; ls(P + "last", c);
   try { history.replaceState(null, "", "#c=" + c); } catch (e) {}
-  view.q = ""; $("search").value = "";
-  var docs = DATA.cases[c].row.context_documents;
+  view.q = ""; $("search").value = ""; clearFocus();
   if (!view.doc[c]) view.doc[c] = 0;
   renderCaseBar(); renderChart(); renderRight();
 }
@@ -442,7 +450,7 @@ function renderChart() {
     .concat(parts.tables.map(function (t, i) { return ["t" + i, t.name + " (" + t.rows.length + ")"]; }));
   if (!opts.some(function (o) { return o[0] === view.chartTab; })) view.chartTab = "docs";
   opts.forEach(function (o) {
-    tabs.append(el("button", { type: "button", class: view.chartTab === o[0] ? "on" : "", text: o[1], onclick: function () { view.chartTab = o[0]; renderChart(); } }));
+    tabs.append(el("button", { type: "button", class: view.chartTab === o[0] ? "on" : "", text: o[1], onclick: function () { view.chartTab = o[0]; clearFocus(); renderChart(); } }));
   });
   var docsMode = view.chartTab === "docs";
   $("doclist").hidden = !docsMode; $("docview").hidden = !docsMode; $("gridview").hidden = docsMode;
@@ -455,13 +463,14 @@ function renderDocs(parts) {
   var others = parts.texts.filter(function (t) { return !SUMMARY.test(t.d.name) && match(t); });
   others.sort(function (a, b) { return (a.d.date ? 1 : 0) - (b.d.date ? 1 : 0) || String(a.d.date || "").localeCompare(String(b.d.date || "")) || a.i - b.i; });
   var item = function (t) {
-    return el("button", { type: "button", class: "ditem" + (view.doc[CUR] === t.i ? " on" : ""), onclick: function () { view.doc[CUR] = t.i; renderDocs(chartParts()); } },
+    return el("button", { type: "button", class: "ditem" + (view.doc[CUR] === t.i ? " on" : ""), onclick: function () { view.doc[CUR] = t.i; clearFocus(); renderDocs(chartParts()); } },
       [el("b", { text: t.d.name }), el("span", { text: [t.d.date ? fmtDate(t.d.date) : "", t.d.kind].filter(Boolean).join(" · ") })]);
   };
   if (sums.length) { list.append(el("div", { class: "grp", text: "Summaries" })); sums.forEach(function (t) { list.append(item(t)); }); }
   if (others.length) { list.append(el("div", { class: "grp", text: "Documents" })); others.forEach(function (t) { list.append(item(t)); }); }
   if (!sums.length && !others.length) list.append(el("p", { class: "small muted", style: "padding:8px", text: "No document matches." }));
   var cur = parts.texts.filter(function (t) { return t.i === view.doc[CUR]; })[0] || parts.texts[0];
+  setTimeout(function () { var on = list.querySelector(".ditem.on"); if (on) on.scrollIntoView({ block: "nearest" }); }, 0);
   if (cur && view.doc[CUR] !== cur.i) view.doc[CUR] = cur.i;
   var v = $("docview"); v.textContent = "";
   if (!cur) return;
@@ -474,8 +483,30 @@ function renderDocs(parts) {
     if (m && !mono) { flush(); html += "<h3>" + highlight(m[1], view.q) + "</h3>"; } else buf.push(line);
   });
   flush();
+  var f = view.focus;
+  if (f) {
+    var bar = el("div", { class: "matchbar" }, [el("span", {}, ["Showing where ", el("b", { text: "“" + f.label + "”" }), " appears",
+      f.n > 1 ? " · place " + (f.i + 1) + " of " + f.n : "", f.find ? "" : " (this note)"])]);
+    if (f.n > 1) bar.append(el("button", { type: "button", class: "btn", text: "Next place →", onclick: function () { f.a.click(); } }));
+    bar.append(el("button", { type: "button", class: "btn", text: "Clear", onclick: function () { clearFocus(); renderDocs(chartParts()); } }));
+    v.insertBefore(bar, v.children[1] || null);
+  }
   v.insertAdjacentHTML("beforeend", html);
-  var mk = v.querySelector("mark"); if (mk) mk.scrollIntoView({ block: "center" }); else v.scrollTop = 0;
+  var target = f && f.find ? markFocus(v, f.find) : null;
+  var mk = target || v.querySelector("mark");
+  if (mk) mk.scrollIntoView({ block: "center" }); else v.scrollTop = 0;
+}
+function markFocus(root, find) {
+  var want = String(find).replace(/^#+\s*/, "").replace(/^[-*]\s+/, "").trim();
+  var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), first = null;
+  var nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.some(function (n) {
+    if (n.parentNode.closest(".matchbar,.doctitle")) return false;
+    var i = n.nodeValue.indexOf(want); if (i < 0) return false;
+    var r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + want.length);
+    var mk = document.createElement("mark"); mk.className = "focus"; r.surroundContents(mk); first = mk; return true;
+  });
+  return first;
 }
 function flag(val, s) {
   var n = parseFloat(val), lo = parseFloat(s.reference_low), hi = parseFloat(s.reference_high);
@@ -519,7 +550,8 @@ function renderTable(tb) {
   g.append(t);
   if (!rows.length) g.append(el("p", { class: "muted", text: "No row matches." }));
 }
-$("search").addEventListener("input", function (e) { view.q = e.target.value.trim(); renderChart(); });
+$("search").addEventListener("input", function (e) { view.q = e.target.value.trim(); clearFocus(); renderChart(); });
+function clearFocus() { view.focus = null; if (activeFact) { activeFact.classList.remove("cur"); activeFact = null; } }
 $("hidechart").addEventListener("click", function () { $("main").classList.add("nochart"); $("showchart").hidden = false; });
 $("showchart").addEventListener("click", function () { $("main").classList.remove("nochart"); $("showchart").hidden = true; });
 function setupDivider() {
@@ -533,6 +565,202 @@ function setupDivider() {
     function up() { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); }
     document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
   });
+}
+
+/* ===================== facts linked to the chart ===================== */
+/* Values, dates, doses, diagnoses and quotes in a response are matched to the places in the
+   chart where they appear. Only underlines are added: the response text is not changed. */
+var MONTHS = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+var ALIAS = {
+  k: "potassium", na: "sodium", cr: "creatinine", scr: "creatinine", hgb: "hemoglobin", hb: "hemoglobin", haemoglobin: "hemoglobin",
+  bp: "blood pressure", hr: "heart rate pulse", pulse: "heart rate pulse", plt: "platelets platelet", wbc: "white blood cell",
+  a1c: "a1c hba1c hemoglobin", hba1c: "a1c hba1c hemoglobin", glucose: "glucose", tsh: "tsh thyroid-stimulating", t4: "t4 thyroxine",
+  egfr: "egfr glomerular", bun: "bun urea", ldl: "ldl", hdl: "hdl", ck: "ck creatine kinase", alt: "alt alanine", ast: "ast aspartate",
+  ggt: "ggt gamma-glutamyl", mcv: "mcv corpuscular", inr: "inr", aptt: "aptt partial thromboplastin", ptt: "ptt partial thromboplastin",
+  bmi: "bmi body mass", spo2: "oxygen saturation oximetry", sats: "oxygen saturation", temp: "temperature", cortisol: "cortisol",
+  prolactin: "prolactin", calcium: "calcium", lithium: "lithium", phosphate: "phosphate", hematocrit: "hematocrit", hct: "hematocrit",
+  creatinine: "creatinine", potassium: "potassium", sodium: "sodium", hemoglobin: "hemoglobin", platelets: "platelets platelet",
+  triglycerides: "triglycerides", cholesterol: "cholesterol", ldh: "ldh", protein: "protein", cea: "cea carcinoembryonic",
+  pcwp: "pcwp wedge", weight: "weight", kg: "weight"
+};
+var STOP = new Set(("the and for with was were has had have this that from into not but are his her its she him they them their there then than " +
+  "today todays today's note notes chart charted listed list lists last first second each every only also about after before since when while " +
+  "per day daily twice once week weeks month months year years ago now new old same other more less most least very still yet one two three " +
+  "on at in of to as by or an a is be it if no so up out over under all any can may might would should could will mg mcg dl ml meq mmol units unit " +
+  "bid tid qid prn dose doses value values level levels result results normal range low high above below fell rose dropped raised reported " +
+  "documented recorded given shows showed show see seen visit visits ed er based both none found").split(" "));
+function words(s) {
+  var out = [];
+  String(s).toLowerCase().replace(/[a-z][a-z0-9'-]*/g, function (w) {
+    w = w.replace(/'s$/, "");
+    if (ALIAS[w]) ALIAS[w].split(" ").forEach(function (x) { out.push(x); });
+    if (w.length >= 3 && !STOP.has(w)) out.push(w);
+  });
+  return out;
+}
+var factIndex = {};
+function buildFactIndex(c) {
+  if (factIndex[c]) return factIndex[c];
+  var docs = DATA.cases[c].row.context_documents, segs = [], byDate = {}, byMonth = {}, problems = [], drugs = [];
+  docs.forEach(function (d, i) {
+    if (d.kind === "series" || d.kind === "table" || /\.(md|json)$/.test(d.name) || /results as written/i.test(d.name)) return;
+    if (d.date) {
+      (byDate[d.date.slice(0, 10)] = byDate[d.date.slice(0, 10)] || []).push(i);
+      (byMonth[d.date.slice(0, 7)] = byMonth[d.date.slice(0, 7)] || []).push(i);
+    }
+    String(d.text || "").split("\n").forEach(function (line) {
+      line.split(/(?<=[.;])\s+(?=[A-Z])/).forEach(function (s) {
+        s = s.trim(); if (s.length < 2) return;
+        segs.push({ doc: i, text: s, low: s.toLowerCase(), words: new Set(words(s)), date: d.date ? d.date.slice(0, 10) : "" });
+      });
+    });
+    if (d.kind === "Problem list") String(d.text).split("\n").forEach(function (l) {
+      var n = l.split("|")[0].trim(); if (n && !/^(diagnosis|coded)/i.test(n) && n.length >= 6) problems.push({ name: n, doc: i });
+    });
+    if (/medication list/i.test(d.name)) String(d.text).split("\n").forEach(function (l) {
+      var m = /^-\s*([A-Za-z][A-Za-z-]+(?:\s[A-Za-z][A-Za-z-]+)?)/.exec(l.trim());
+      if (m && m[1].length >= 5) { var nm = m[1].split(" ")[0]; if (!drugs.some(function (x) { return x.name.toLowerCase() === nm.toLowerCase(); })) drugs.push({ name: nm, doc: i }); }
+    });
+  });
+  return (factIndex[c] = { docs: docs, segs: segs, byDate: byDate, byMonth: byMonth, problems: problems, drugs: drugs });
+}
+function docTargets(ix, ids) { return ids.map(function (i) { return { doc: i, find: null }; }); }
+function monthKey(mName, year) { var m = MONTHS.indexOf(mName.toLowerCase()); if (m < 0) m = MONTHS.map(function (x) { return x.slice(0, 3); }).indexOf(mName.toLowerCase().slice(0, 3)); return m < 0 ? null : year + "-" + ("0" + (m + 1)).slice(-2); }
+function numRe(n) { return new RegExp("(^|[^\\d.,/])" + n.replace(/[.]/g, "\\.").replace(/\//g, "\\/") + "(?![\\d]|[.,]\\d)"); }
+
+function contextOf(node) {
+  // text before the value in the same block, plus table row and column headers
+  var ctx = "", dates = [];
+  var block = node.parentNode; while (block && !/^(LI|P|TD|TH|H\d|DIV)$/.test(block.nodeName)) block = block.parentNode;
+  var cell = node.parentNode; while (cell && cell.nodeName !== "TD" && cell.nodeName !== "TH" && !(cell.classList && cell.classList.contains("md"))) cell = cell.parentNode;
+  if (cell && cell.nodeName === "TD") {
+    var tr = cell.parentNode, idx = Array.prototype.indexOf.call(tr.children, cell);
+    ctx += " " + tr.children[0].textContent;
+    var head = tr.parentNode.querySelector("tr");
+    if (head && head !== tr && head.children[idx]) ctx += " " + head.children[idx].textContent;
+  }
+  return { block: block, extra: ctx };
+}
+function sentenceAround(text, start, end) {
+  var a = text.lastIndexOf(". ", start); a = a < 0 ? 0 : a + 2;
+  var b = text.indexOf(". ", end); b = b < 0 ? text.length : b;
+  return text.slice(a, b);
+}
+function datesIn(s) {
+  var out = [], m, re = /\b(20\d\d|19\d\d)-(\d\d)-(\d\d)\b/g;
+  while ((m = re.exec(s))) out.push(m[0]);
+  var re2 = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(20\d\d|19\d\d)\b/gi;
+  while ((m = re2.exec(s))) { var k = monthKey(m[1], m[2]); if (k) out.push(k); }
+  return out;
+}
+
+var seenNames = {};
+function findFacts(text, ctx, ix) {
+  var found = [], m;
+  function add(start, end, targets, kind) { if (targets && targets.length) found.push({ start: start, end: end, targets: targets, kind: kind }); }
+  var blockText = ctx.block ? ctx.block.textContent : text;
+
+  // 1. full dates and month-year mentions -> the note(s) of that day or month
+  var reD = /\b(20\d\d|19\d\d)-(\d\d)-(\d\d)\b/g;
+  while ((m = reD.exec(text))) add(m.index, m.index + m[0].length, docTargets(ix, ix.byDate[m[0]] || []), "date");
+  var reM = /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(20\d\d|19\d\d)\b/g;
+  while ((m = reM.exec(text))) { var k = monthKey(m[1], m[2]); add(m.index, m.index + m[0].length, docTargets(ix, (k && ix.byMonth[k]) || []), "date"); }
+
+  // 2. quotes from the chart
+  var reQ = /["“]([^"”]{6,200})["”]/g;
+  while ((m = reQ.exec(text))) {
+    var q = m[1].replace(/[.,;:]+$/, "").split(/…|\.\.\./)[0].trim().toLowerCase();
+    if (q.length < 6) continue;
+    var hits = ix.segs.filter(function (s) { return s.low.indexOf(q) >= 0; });
+    var qctx = new Set(words(text.slice(Math.max(0, m.index - 70), m.index) + " " + ctx.extra));
+    rank(hits, qctx, datesIn(blockText + " " + ctx.extra), ix);
+    add(m.index + 1, m.index + 1 + m[1].length, uniqDocs(hits).map(function (s) { return { doc: s.doc, find: s.text }; }), "quote");
+  }
+
+  // 3. values: blood pressures, numbers with units, numbers next to a test or drug name
+  var reN = /(?<![A-Za-z\d.,])(\d{2,3}\/\d{2,3}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(\s?(?:mg\/dL|mEq\/L|mmol\/L|g\/dL|U\/L|IU\/L|mIU\/L|[µμ]IU\/mL|ng\/dL|ng\/mL|[µμ]g\/dL|mL\/min(?:\/1\.73\s?m(?:\^?2|²))?|mm\s?Hg|bpm|\/min|kg\/m(?:\^?2|²)|%|mg|mcg|units?|seconds|fL|x\s?10\^9\/L|\/mm(?:\^?3|³)|°C))?(?![\w\/])/g;
+  while ((m = reN.exec(text))) {
+    var num = m[1], s0 = m.index, e0 = m.index + m[0].length;
+    if (/^(19|20)\d\d$/.test(num) && !m[2]) continue;                       // a year
+    if (/^\d$/.test(num) && !m[2]) continue;                                // a bare single digit: too ambiguous
+    if (/^\d{4}-/.test(text.slice(s0)) || /-\d*$/.test(text.slice(Math.max(0, s0 - 3), s0)) && /^\d\d$/.test(num) && /\d{4}-\d?$/.test(text.slice(Math.max(0, s0 - 8), s0))) continue; // part of a date
+    if (/\d-$/.test(text.slice(Math.max(0, s0 - 1), s0)) && /^\d\d$/.test(num)) continue;
+    var before = text.slice(Math.max(0, s0 - 70), s0);
+    var ctxWords = new Set(words(before.split(/[.;:]\s/).pop() + " " + ctx.extra));
+    if (!ctxWords.size) continue;
+    var near = datesIn(sentenceAround(blockText, 0, blockText.length) + " " + ctx.extra);
+    var cands = ix.segs.filter(function (sg) {
+      if (!numRe(num.replace(/,/g, "")).test(sg.text.replace(/(\d),(\d{3})/g, "$1$2"))) return false;
+      for (var w of ctxWords) if (sg.words.has(w)) return true;
+      return false;
+    });
+    if (!cands.length) continue;
+    rank(cands, ctxWords, near, ix);
+    add(s0, e0, uniqDocs(cands).map(function (sg) { return { doc: sg.doc, find: sg.text }; }), "value");
+  }
+
+  // 4. diagnoses on the problem list, and drugs on the medication list
+  ix.problems.forEach(function (p) {
+    if (seenNames[p.name]) return;
+    var i = text.toLowerCase().indexOf(p.name.toLowerCase());
+    if (i >= 0) { add(i, i + p.name.length, [{ doc: p.doc, find: p.name }], "problem"); seenNames[p.name] = 1; }
+  });
+  ix.drugs.forEach(function (dg) {
+    if (seenNames[dg.name]) return;
+    var re = new RegExp("\\b" + dg.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i"), mm = re.exec(text);
+    if (mm) { add(mm.index, mm.index + dg.name.length, [{ doc: dg.doc, find: dg.name }], "drug"); seenNames[dg.name] = 1; }
+  });
+
+  // keep the longest, earliest non-overlapping matches
+  found.sort(function (a, b) { return a.start - b.start || (b.end - b.start) - (a.end - a.start); });
+  var keep = [], last = -1;
+  found.forEach(function (f) { if (f.start >= last) { keep.push(f); last = f.end; } });
+  return keep;
+}
+function rank(list, ctxWords, near, ix) {
+  list.forEach(function (sg) {
+    sg._score = 0;
+    for (var w of ctxWords) if (sg.words.has(w)) sg._score += 1;
+    if (near.some(function (d) { return sg.date && sg.date.indexOf(d) === 0; })) sg._score += 5;
+    if (!ix.docs[sg.doc].date) sg._score -= 0.5;          // a visit note before a summary
+  });
+  list.sort(function (a, b) { return b._score - a._score || (b.date > a.date ? 1 : b.date < a.date ? -1 : 0); });
+}
+function uniqDocs(list) { var seen = {}; return list.filter(function (s) { var k = s.doc + "|" + s.text; if (seen[k]) return false; seen[k] = 1; return true; }); }
+
+function linkFacts(container, c) {
+  var ix = buildFactIndex(c), nodes = []; seenNames = {};
+  var walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
+  while (walker.nextNode()) if (!walker.currentNode.parentNode.closest("a")) nodes.push(walker.currentNode);
+  var count = 0;
+  nodes.forEach(function (node) {
+    var text = node.nodeValue; if (!/[0-9"“A-Za-z]/.test(text)) return;
+    var facts = findFacts(text, contextOf(node), ix); if (!facts.length) return;
+    var frag = document.createDocumentFragment(), pos = 0;
+    facts.forEach(function (f) {
+      if (f.start > pos) frag.append(text.slice(pos, f.start));
+      var a = el("a", { class: "fact", href: "#", role: "button", text: text.slice(f.start, f.end),
+        title: "Show in chart: " + describeTarget(ix, f.targets[0]) + (f.targets.length > 1 ? " (+" + (f.targets.length - 1) + " more)" : "") });
+      a._targets = f.targets; a._i = -1;
+      a.addEventListener("click", function (e) { e.preventDefault(); a._i = (a._i + 1) % a._targets.length; showInChart(a, a._targets, a._i); });
+      frag.append(a); pos = f.end; count++;
+    });
+    if (pos < text.length) frag.append(text.slice(pos));
+    node.parentNode.replaceChild(frag, node);
+  });
+  return count;
+}
+function describeTarget(ix, t) { var d = ix.docs[t.doc]; return d.name + (d.date ? ", " + fmtDate(d.date) : ""); }
+var activeFact = null;
+function showInChart(a, targets, i) {
+  if (activeFact) activeFact.classList.remove("cur");
+  activeFact = a; a.classList.add("cur");
+  if ($("main").classList.contains("nochart")) $("showchart").click();
+  view.chartTab = "docs"; view.q = ""; $("search").value = "";
+  view.doc[CUR] = targets[i].doc;
+  view.focus = { find: targets[i].find, i: i, n: targets.length, label: a.textContent, a: a };
+  renderChart();
+  if (window.innerWidth <= 1000) $("chart").scrollIntoView({ block: "start" });
 }
 
 /* ===================== right pane ===================== */
@@ -552,10 +780,12 @@ function renderResponses(body) {
     w.append(el("button", { type: "button", class: view.which === o[0] ? "on" : "", text: o[1], onclick: function () { view.which = o[0]; renderRight(); } }));
   });
   body.append(w);
+  body.append(el("p", { class: "factnote", text: "Underlined values, dates, doses, diagnoses and quotes open the place in the chart where they appear. A link shows where to look, not that the statement is right." }));
   ["A", "B"].forEach(function (s) {
     if (view.which !== "both" && view.which !== s) return;
     var card = el("div", { class: "resp " + s }, [el("h3", { text: "Response " + s })]);
     var md = el("div", { class: "md" }); md.innerHTML = markdown(s === "A" ? row.completion_a : row.completion_b);
+    try { linkFacts(md, CUR); } catch (e) { if (window.console) console.warn("linking facts failed", e); }
     card.append(md); body.append(card);
   });
 }
