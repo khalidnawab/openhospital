@@ -85,7 +85,7 @@ table.grid tr.gh td{background:#f9fafb;font-weight:700}
 .jump button:hover{background:#fff}
 .jump button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .jump .count{font-weight:400;color:var(--ink3);margin-left:4px}
-.rbody{flex:1;overflow:auto;padding:14px 16px;container-type:inline-size;scroll-behavior:smooth}
+.rbody{flex:1;overflow:auto;padding:14px 16px 80px;container-type:inline-size;scroll-behavior:smooth}
 .section-title{font-size:17px;margin:0 0 10px}
 #sec-rate{border-top:2px solid var(--line2);margin-top:22px;padding-top:18px;scroll-margin-top:4px}
 #sec-resp{scroll-margin-top:4px}
@@ -187,12 +187,14 @@ mark.focus{background:#fdba74;outline:2px solid #fb923c;border-radius:2px}
 .cardrow > p{margin:0 0 6px;font-weight:600;font-size:14px}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:50;background:#111827;color:#fff;border-radius:10px;padding:10px 14px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:14px}
 #toast button{border:0;border-radius:6px;padding:5px 12px;font-weight:600}
+#notice{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:60;background:#166534;color:#fff;border-radius:10px;padding:10px 16px;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:14px;max-width:90vw;text-align:center}
 #toast .view{background:#fff;color:#111827}
 #toast .x{background:transparent;color:#d1d5db}
 .badge{display:inline-block;background:#f97316;color:#fff;border-radius:999px;font-size:10.5px;font-weight:700;padding:0 6px;margin-left:6px;vertical-align:1px}
 </style>
 </head>
 <body>
+<div id="notice" role="status" aria-live="polite" hidden></div>
 <div id="toast" role="status" hidden><span>Evidence cards are ready for this case.</span><button type="button" class="view">View</button><button type="button" class="x" aria-label="Dismiss">✕</button></div>
 <div id="statusbar"><span id="status">Loading…</span><span id="resign" hidden></span></div>
 
@@ -963,6 +965,9 @@ $("j-rate").addEventListener("click", function () { $("sec-rate").scrollIntoView
 $("j-cards").addEventListener("click", function () { var c = $("sec-cards"); if (c) c.scrollIntoView({ block: "start" }); cardsSeen(); });
 $("toast").querySelector(".view").addEventListener("click", function () { $("toast").hidden = true; $("j-cards").click(); });
 $("toast").querySelector(".x").addEventListener("click", function () { $("toast").hidden = true; });
+var toastTimer = null;
+function showToast() { $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { $("toast").hidden = true; }, 10000); }
+$("rbody").addEventListener("click", function (e) { if (e.target.closest("#sec-rate")) $("toast").hidden = true; });
 function cardsSeen() { var d = getDraft(CUR); if (!d.cardsSeen && d.first) { d.cardsSeen = new Date().toISOString(); setDraft(CUR, d); } $("j-new").hidden = true; }
 $("rbody").addEventListener("scroll", markJump);
 function markJump() {
@@ -992,7 +997,7 @@ function renderRight(keepScroll) {
   renderResponses(resp);
   if (getDone(CUR)) renderDone(rate); else renderRating(rate);
   updateCount();
-  body.scrollTop = keepScroll ? top : 0; markJump();
+  body.scrollTo({ top: keepScroll ? top : 0, behavior: "instant" }); markJump();
 }
 function renderResponses(body) {
   var row = DATA.cases[CUR].row;
@@ -1061,7 +1066,7 @@ function renderRating(body) {
       if (d.firstPick == null) return;
       d.first = { v: d.firstPick, at: new Date().toISOString() }; setDraft(CUR, d);
       renderCaseBar(); renderRight(true);
-      $("toast").hidden = false;
+      showToast();
     });
     body.append(el("div", { class: "waiting", text: "Step 2 · The evidence cards and the full rating open after you lock your first impression." }));
     return;
@@ -1091,9 +1096,21 @@ function renderRating(body) {
     ls(doneKey(CUR), JSON.stringify(rec)); ls(draftKey(CUR), null);
     var ob = jget(OUTBOX) || []; ob.push({ case: CUR, record: rec }); ls(OUTBOX, JSON.stringify(ob));
     setTimeout(tick, 50);
-    renderCaseBar(); renderRight(); $("sec-rate").scrollIntoView({ block: "start" });
+    var done = label(CUR), nx = nextOpen(CUR);
+    if (nx) {
+      openCase(nx);                                   // straight on to the next case
+      notice("Submitted “" + done + "”. Now on case " + (KEYS.indexOf(nx) + 1) + " of " + KEYS.length + ": " + label(nx) + ".");
+    } else {
+      renderCaseBar(); renderRight(); $("sec-rate").scrollIntoView({ block: "start" });
+      notice("Submitted “" + done + "”. All " + KEYS.length + " cases are done. Thank you.");
+    }
   });
   check();
+}
+var noticeTimer = null;
+function notice(text) {
+  var n = $("notice"); n.textContent = text; n.hidden = false;
+  clearTimeout(noticeTimer); noticeTimer = setTimeout(function () { n.hidden = true; }, 6000);
 }
 function renderDone(body) {
   var r = getDone(CUR), nx = nextOpen(CUR);
