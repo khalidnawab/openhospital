@@ -645,7 +645,8 @@ var ALIAS = {
   prolactin: "prolactin", calcium: "calcium", lithium: "lithium", phosphate: "phosphate", hematocrit: "hematocrit", hct: "hematocrit",
   creatinine: "creatinine", potassium: "potassium", sodium: "sodium", hemoglobin: "hemoglobin", platelets: "platelets platelet",
   triglycerides: "triglycerides", cholesterol: "cholesterol", ldh: "ldh", protein: "protein", cea: "cea carcinoembryonic",
-  pcwp: "pcwp wedge", weight: "weight", kg: "weight", hctz: "hydrochlorothiazide", prbc: "packed red blood cells transfusion",
+  pcwp: "pcwp wedge", weight: "weight gain", kg: "weight", ca: "calcium", phos: "phosphate", alb: "albumin",
+  hctz: "hydrochlorothiazide", prbc: "packed red blood cells transfusion",
   ee: "ethinyl estradiol", neta: "norethindrone", ppi: "omeprazole pantoprazole", dvt: "dvt thrombosis", mi: "myocardial infarction"
 };
 var STOP = new Set(("the and for with was were has had have this that from into not but are his her its she him they them their there then than " +
@@ -666,12 +667,27 @@ function words(s) {
 var factIndex = {};
 function buildFactIndex(c) {
   if (factIndex[c]) return factIndex[c];
-  var docs = DATA.cases[c].row.context_documents, segs = [], byDate = {}, byMonth = {}, problems = [], drugs = [];
+  var docs = DATA.cases[c].row.context_documents, segs = [], byDate = {}, byMonth = {}, byYear = {}, problems = [], drugs = [];
+  var dx = {}, depts = {}, todayDoc = null, patientDoc = null, age = null;
   docs.forEach(function (d, i) {
+    if (d.kind === "Patient summary") { patientDoc = i; try { age = JSON.parse(d.text).age_years; } catch (e) {} }
     if (d.kind === "series" || d.kind === "table" || /\.(md|json)$/.test(d.name) || /results as written/i.test(d.name)) return;
     if (d.date) {
       (byDate[d.date.slice(0, 10)] = byDate[d.date.slice(0, 10)] || []).push(i);
       (byMonth[d.date.slice(0, 7)] = byMonth[d.date.slice(0, 7)] || []).push(i);
+      (byYear[d.date.slice(0, 4)] = byYear[d.date.slice(0, 4)] || []).push(i);
+      if (/note$/i.test(d.kind)) {
+        var dep = d.name.replace(/\s*[·(].*$/, "").trim().toLowerCase();
+        (depts[dep] = depts[dep] || []).push(i);
+        if (/today's visit/i.test(d.name)) todayDoc = i;
+      }
+      // diagnoses listed in each note's past medical history
+      String(d.text || "").replace(/## Past medical history\n([\s\S]*?)(\n## |$)/, function (_, block) {
+        block.split("\n").forEach(function (l) {
+          var m = /^-\s*(.+?)\s*(\(diagnosed[^)]*\))?\s*$/.exec(l.trim()); if (!m) return;
+          addDx(m[1]);
+        });
+      });
     }
     String(d.text || "").split("\n").forEach(function (line) {
       line.split(/(?<=[.;])\s+(?=[A-Z])/).forEach(function (s) {
@@ -680,7 +696,7 @@ function buildFactIndex(c) {
       });
     });
     if (d.kind === "Problem list") String(d.text).split("\n").forEach(function (l) {
-      var n = l.split("|")[0].trim(); if (n && !/^(diagnosis|coded)/i.test(n) && n.length >= 6) problems.push({ name: n, doc: i });
+      var n = l.split("|")[0].trim(); if (n && !/^(diagnosis|coded)/i.test(n) && n.length >= 6) { problems.push({ name: n, doc: i }); addDx(n); }
     });
     if (/medication list/i.test(d.name)) String(d.text).split("\n").forEach(function (l) {
       var m = /^-\s*([A-Za-z][A-Za-z-]+(?:\s[A-Za-z0-9][A-Za-z0-9-]+)?)/.exec(l.trim());
@@ -689,7 +705,14 @@ function buildFactIndex(c) {
       if (nm.length >= 5 && !drugs.some(function (x) { return x.name.toLowerCase() === nm.toLowerCase(); })) drugs.push({ name: nm, doc: i });
     });
   });
-  return (factIndex[c] = { docs: docs, segs: segs, byDate: byDate, byMonth: byMonth, problems: problems, drugs: drugs });
+  function addDx(name) {
+    name = name.replace(/^history of\s+/i, "").trim();
+    [name, name.split(",")[0], name.split(" (")[0]].forEach(function (v) {
+      v = v.trim(); if (v.length >= 4 && !/^(none|no |active problem)/i.test(v)) dx[v.toLowerCase()] = v;
+    });
+  }
+  return (factIndex[c] = { docs: docs, segs: segs, byDate: byDate, byMonth: byMonth, byYear: byYear, problems: problems, drugs: drugs,
+    dx: dx, depts: depts, todayDoc: todayDoc, patientDoc: patientDoc, age: age });
 }
 function docTargets(ix, ids) { return ids.map(function (i) { return { doc: i, find: null }; }); }
 function monthKey(mName, year) { var m = MONTHS.indexOf(mName.toLowerCase()); if (m < 0) m = MONTHS.map(function (x) { return x.slice(0, 3); }).indexOf(mName.toLowerCase().slice(0, 3)); return m < 0 ? null : year + "-" + ("0" + (m + 1)).slice(-2); }
@@ -747,6 +770,43 @@ function findFacts(text, ctx, ix, notes) {
     if (k && !ix.byMonth[k]) notes.push({ type: "missing", kind: "date", label: m[0], snip: snippet(text, m.index, m.index + m[0].length), why: "No visit or note in the chart in this month." });
   }
 
+  // 1a. US dates (1/15/2021)
+  var reUS = /\b(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])\/((?:19|20)\d\d)\b/g;
+  while ((m = reUS.exec(text))) {
+    var iso = m[3] + "-" + ("0" + m[1]).slice(-2) + "-" + ("0" + m[2]).slice(-2);
+    add(m.index, m.index + m[0].length, docTargets(ix, ix.byDate[iso] || []), "date");
+    if (!ix.byDate[iso] && !ix.byMonth[iso.slice(0, 7)]) notes.push({ type: "missing", kind: "date", label: m[0], snip: snippet(text, m.index, m.index + m[0].length), why: "No visit or note in the chart on this date." });
+  }
+  // 1b. month/year written with a slash (1/2021) and years on their own (since 2020)
+  var reMY = /\b(0?[1-9]|1[0-2])\/((?:19|20)\d\d)\b/g;
+  while ((m = reMY.exec(text))) { var kmy = m[2] + "-" + ("0" + m[1]).slice(-2); add(m.index, m.index + m[0].length, docTargets(ix, ix.byMonth[kmy] || []), "date"); }
+  var reY = /(?<![\d\/\-.])\b((?:19|20)\d\d)\b(?![\-\/]\d|\.\d)/g;
+  while ((m = reY.exec(text))) {
+    if (/(guideline|consensus|criteria|recommendation|et al|\[)\s*$/i.test(text.slice(Math.max(0, m.index - 14), m.index)) || /^\s*(guideline|consensus|criteria)/i.test(text.slice(m.index + 4, m.index + 16))) continue;
+    if (ix.byYear[m[1]]) add(m.index, m.index + 4, docTargets(ix, ix.byYear[m[1]]), "date");
+  }
+
+  // 1c. ages: 70-year-old, 35F, age 16, "demographics say 66"
+  var reAge = /\b(\d{1,3})(?:-year-old|\s?(?:yo|y\/o|years? old)\b)|\b(\d{1,3})(?=[FM]\b)|\b[Aa]ge[ds]?\s(\d{1,3})\b/g;
+  while ((m = reAge.exec(text))) {
+    var n = m[1] || m[2] || m[3], s1 = m.index + m[0].indexOf(n);
+    var hits = ix.segs.filter(function (sg) { return new RegExp("\\b" + n + "(-year-old|\\s?(yo|y/o|years? old)\\b)|\\bage[sd]?:?\\s*" + n + "\\b|\\(age " + n + "\\)", "i").test(sg.text); });
+    var t2 = hits.map(function (sg) { return { doc: sg.doc, find: sg.text }; });
+    if (ix.age != null && +n === +ix.age && ix.patientDoc != null) t2.unshift({ doc: ix.patientDoc, find: '"age_years": ' + n });
+    add(s1, m.index + m[0].length, t2, "age");
+  }
+  var reAge2 = /\b(demographics|header|registration|age|says?|implies|imply|notes? step from|to)\b[^.\d]{0,24}?(\d{2,3})\b/gi;
+  while ((m = reAge2.exec(text))) {
+    var n2 = m[2], s2 = m.index + m[0].length - n2.length, t4 = [];
+    if (!/^(\d{2})$/.test(n2)) continue;
+    if (ix.age != null && +n2 === +ix.age && ix.patientDoc != null) t4.push({ doc: ix.patientDoc, find: '"age_years": ' + n2 });
+    ix.segs.filter(function (sg) { return new RegExp("\\b" + n2 + "-year-old (male|female|man|woman|patient)", "i").test(sg.text); })
+      .forEach(function (sg) { t4.push({ doc: sg.doc, find: sg.text }); });
+    // only when the number really is an age somewhere in the chart, and the text around it is about age
+    if (t4.length && /\b(age|year-old|demographics|header|registration|born|older|younger)\b|\d{2,3}[FM]\b/i.test(sentenceAround(text, s2, s2 + 2) + " " + text.slice(Math.max(0, s2 - 120), s2)))
+      add(s2, s2 + n2.length, t4, "age");
+  }
+
   // 2. quotes from the chart
   var reQ = /["“]([^"”]{6,200})["”]/g;
   while ((m = reQ.exec(text))) {
@@ -759,15 +819,17 @@ function findFacts(text, ctx, ix, notes) {
   }
 
   // 3. values: blood pressures, numbers with units, numbers next to a test or drug name
-  var reN = /(?<![A-Za-z\d.,\-\/])(\d{2,3}\/\d{2,3}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(\s?(?:mg\/dL|mEq\/L|mmol\/L|g\/dL|U\/L|IU\/L|mIU\/L|[µμ]IU\/mL|ng\/dL|ng\/mL|[µμ]g\/dL|mL\/min(?:\/1\.73\s?m(?:\^?2|²))?|mm\s?Hg|bpm|\/min|kg\/m(?:\^?2|²)|%|mg|mcg|units?|seconds|fL|x\s?10\^9\/L|\/mm(?:\^?3|³)|°C))?(?![\w\/])/g;
+  var reN = /(?<![A-Za-z\d.,\-\/])(\d{2,3}\/\d{2,3}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(\s?(?:mg\/dL|mEq\/L|mmol\/L|g\/dL|U\/L|IU\/L|mIU\/L|[µμ]IU\/mL|ng\/dL|ng\/mL|[µμ]g\/dL|mL\/min(?:\/1\.73\s?m(?:\^?2|²))?|mm\s?Hg|bpm|\/min|kg\/m(?:\^?2|²)|%|mg|mcg|units?|seconds|fL|x\s?10\^9\/L|\/mm(?:\^?3|³)|°C|cm|mm|kg|lbs?|IU|tablets?|caps(?:ules)?|minutes?|mins?|hours?|days?|weeks?|months?|years?|beers?|drinks?|packs?|pack-years?|L\/min|L))?(?![\w\/])/g;
   while ((m = reN.exec(text))) {
     var num = m[1], s0 = m.index, e0 = m.index + m[0].length;
     if (/^(19|20)\d\d$/.test(num) && !m[2]) continue;                       // a year
-    if (/^\d$/.test(num) && !m[2]) continue;                                // a bare single digit: too ambiguous
+    if (/^\d{2}$/.test(num) && !m[2] && /\b(year-old|demographics|header|imply|implies|aged?|years? old|early|mid|late)\b|\d{2}[FM]\b/i.test(sentenceAround(text, s0, e0))) continue; // an age: left to the age rules
+    var single = /^\d$/.test(num) && !m[2];                                 // a bare single digit: only with the test named around it
     if (/^\d{4}-/.test(text.slice(s0)) || /-\d*$/.test(text.slice(Math.max(0, s0 - 3), s0)) && /^\d\d$/.test(num) && /\d{4}-\d?$/.test(text.slice(Math.max(0, s0 - 8), s0))) continue; // part of a date
     if (/\d-$/.test(text.slice(Math.max(0, s0 - 1), s0)) && /^\d\d$/.test(num)) continue;
     var before = text.slice(Math.max(0, s0 - 70), s0);
-    var ctxWords = new Set(words(before.split(/[.;:]\s/).pop() + " " + ctx.extra));
+    var afterTxt = text.slice(e0, e0 + 40).split(/[.;:,)(]/)[0];
+    var ctxWords = new Set(words(before.split(/[.;:]\s/).pop() + " " + afterTxt + " " + ctx.extra));
     if (!ctxWords.size && !(m[2] || /\//.test(num))) continue;
     var near = datesIn(sentenceAround(blockText, 0, blockText.length) + " " + ctx.extra);
     var cands = ix.segs.filter(function (sg) {
@@ -775,9 +837,11 @@ function findFacts(text, ctx, ix, notes) {
       for (var w of ctxWords) if (sg.words.has(w)) return true;
       return false;
     });
+    if (single && !cands.length) continue;
     var hasUnit = !!m[2] || /\//.test(num), byWords = cands.length > 0;
+    var timeUnit = /^(minutes?|mins?|hours?|days?|weeks?|months?|years?)$/i.test((m[2] || "").trim());
     var advice = RECOMMEND.test(sentenceAround(text, s0, e0)) || RECOMMEND.test(ctx.extra);
-    if (!cands.length && hasUnit) {
+    if (!cands.length && hasUnit && !timeUnit) {
       // a value with its unit is specific enough to match on its own
       var unit = (m[2] || "").trim().toLowerCase().replace(/\s+/g, "");
       cands = ix.segs.filter(function (sg) {
@@ -785,16 +849,24 @@ function findFacts(text, ctx, ix, notes) {
         if (!mm) return false;
         if (!unit) return true;
         var after = t.slice(mm.index + mm[0].length).trim().toLowerCase().replace(/\s+/g, "");
-        return after.indexOf(unit.replace("μ", "µ")) === 0 || after.indexOf(unit.replace("µ", "μ")) === 0 || (unit === "units" && after.indexOf("unit") === 0);
+        var stem = unit.replace(/s$/, "");
+        return after.indexOf(unit.replace("μ", "µ")) === 0 || after.indexOf(unit.replace("µ", "μ")) === 0 || after.replace(/^-/, "").indexOf(stem) === 0;
       });
       if (cands.length) rank(cands, ctxWords, near, ix);
     }
+    if (!cands.length && !hasUnit && !advice && !/(recommendation|guideline|section|criteria|table|step|grade|stage|class|×|x)\s*[\d.,\s]*$/i.test(text.slice(Math.max(0, s0 - 18), s0))
+        && (/\./.test(num) || num.length >= 3)) {
+      // decimals and 3+ digit numbers are specific enough to match on their own
+      cands = ix.segs.filter(function (sg) { return numRe(num).test(sg.text.replace(/(\d),(\d{3})/g, "$1$2")); });
+      if (cands.length > 12) cands = [];
+      if (cands.length) rank(cands, ctxWords, near, ix);
+    }
     if (!cands.length) {
-      if (hasUnit && !advice) notes.push({ type: "missing", kind: "value", label: text.slice(s0, e0).trim(), snip: snippet(text, s0, e0), why: "No matching value found in the chart." });
+      if (hasUnit && !advice && !timeUnit) notes.push({ type: "missing", kind: "value", label: text.slice(s0, e0).trim(), snip: snippet(text, s0, e0), why: "No matching value found in the chart." });
       continue;
     }
     var said = datesIn(clauseAround(text, s0, e0) + " " + ctx.extra).filter(function (d) { return ix.byMonth[d.slice(0, 7)]; });
-    if (byWords && said.length && !advice && !cands.some(function (sg) { return sg.date && said.some(function (d) { return sg.date.indexOf(d) === 0; }); })) {
+    if (byWords && !timeUnit && said.length && !advice && !cands.some(function (sg) { return sg.date && said.some(function (d) { return sg.date.indexOf(d) === 0; }); })) {
       var onDates = []; cands.forEach(function (sg) { if (sg.date && onDates.indexOf(sg.date) < 0) onDates.push(sg.date); });
       if (onDates.length) notes.push({ type: "otherdate", label: text.slice(s0, e0).trim(), snip: snippet(text, s0, e0), said: said, found: onDates,
         targets: uniqDocs(cands.filter(function (sg) { return sg.date; })).map(function (sg) { return { doc: sg.doc, find: sg.text }; }) });
@@ -804,7 +876,36 @@ function findFacts(text, ctx, ix, notes) {
     if (/([–-]|\bto)\s*$/.test(text.slice(Math.max(0, s0 - 4), s0)) || /^\s*([–-]|to\b)\s*\d/.test(text.slice(e0, e0 + 5)) || /\b(range|reference|normal|target|goal)\b/i.test(ctx.extra)) found[found.length - 1].range = true;
   }
 
-  // 4. diagnoses on the problem list, and drugs on the medication list
+  // 4. diagnoses (every mention): names from the problem list and past medical history, and common abbreviations
+  var lowText = text.toLowerCase();
+  Object.keys(ix.dx).forEach(function (key) {
+    var pat = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/hem/g, "ha?em").replace(/estr/g, "o?estr").replace(/anem/g, "ana?em")
+      .replace(/edema/g, "o?edema").replace(/amenorrhea/g, "amenorrho?ea").replace(/kalem/g, "kala?em").replace(/natrem/g, "natra?em");
+    var re = new RegExp("\\b" + pat + "\\b", "g"), mm;
+    while ((mm = re.exec(lowText))) add(mm.index, mm.index + mm[0].length, dxTargets(ix, [key]), "problem");
+  });
+  DX_ABBR.forEach(function (ab) {
+    var re = new RegExp("\\b(" + ab[0] + ")\\b", ab[2] || "g"), mm;
+    while ((mm = re.exec(text))) { var t3 = dxTargets(ix, ab[1]); if (t3.length) add(mm.index, mm.index + mm[0].length, t3, "problem"); }
+  });
+
+  // 5. visits: departments, the ED, today's note
+  var reV = /\b(today['’]s (?:note|visit|labs?|vitals|medication list|list|exam|narrative|intake|results?))\b|\b(emergency department|ED|cardiology|psychiatry|psychiatric|endocrinology|nephrology|pulmonology|urology|dermatology|otolaryngology|ENT|obstetrics|obstetric|internal medicine|gynecology|primary care)\b/gi;
+  while ((m = reV.exec(text))) {
+    if (m[1]) { if (ix.todayDoc != null) add(m.index, m.index + m[0].length, [{ doc: ix.todayDoc, find: null }], "visit"); continue; }
+    if (/^(ed|ent)$/i.test(m[2]) && m[2] !== m[2].toUpperCase()) continue;
+    var w = m[2].toLowerCase(), keyD = { "ed": "emergency medicine", "emergency department": "emergency medicine", "psychiatric": "psychiatry", "ent": "otolaryngology",
+      "obstetric": "obstetrics", "obstetrics": "obstetrics", "gynecology": "obstetrics", "primary care": "internal medicine" }[w] || w;
+    var ids = []; Object.keys(ix.depts).forEach(function (dname) { if (dname.indexOf(keyD) === 0) ids = ids.concat(ix.depts[dname]); });
+    if (!ids.length) continue;
+    var nd = datesIn(sentenceAround(text, m.index, m.index + m[0].length));
+    ids.sort(function (a, b) {
+      var da = ix.docs[a].date || "", db = ix.docs[b].date || "";
+      var na = nd.some(function (x) { return da.indexOf(x) === 0; }) ? 1 : 0, nb = nd.some(function (x) { return db.indexOf(x) === 0; }) ? 1 : 0;
+      return nb - na || (db > da ? 1 : -1);
+    });
+    add(m.index, m.index + m[0].length, ids.map(function (i) { return { doc: i, find: null }; }), "visit");
+  }
   ix.problems.forEach(function (p) {
     if (seenNames[p.name]) return;
     var i = text.toLowerCase().indexOf(p.name.toLowerCase());
@@ -831,6 +932,44 @@ function rank(list, ctxWords, near, ix) {
   });
   list.sort(function (a, b) { return b._score - a._score || (b.date > a.date ? 1 : b.date < a.date ? -1 : 0); });
 }
+var DX_ABBR = [
+  ["ESRD", ["end-stage renal disease", "end stage renal disease", "esrd"]],
+  ["CKD(?:\\s?(?:stage\\s?)?\\d[ab]?)?", ["chronic kidney disease", "ckd"]],
+  ["HFrEF", ["heart failure with reduced ejection fraction", "hfref", "heart failure"]],
+  ["HFpEF", ["heart failure with preserved ejection fraction", "hfpef", "heart failure"]],
+  ["CHF", ["congestive heart failure", "chf", "heart failure"]],
+  ["MI", ["myocardial infarction"]],
+  ["DVT", ["deep vein thrombosis", "dvt"]],
+  ["PE", ["pulmonary embolism"]],
+  ["T2DM|T2D|type 2 diabetes", ["type 2 diabetes"], "gi"],
+  ["T1DM|type 1 diabetes", ["type 1 diabetes"], "gi"],
+  ["HTN", ["hypertension"]],
+  ["COPD", ["chronic obstructive pulmonary disease", "copd"]],
+  ["AF|AFib|atrial fibrillation", ["atrial fibrillation"], "g"],
+  ["OSA", ["obstructive sleep apnea"]],
+  ["VWD|von Willebrand(?: disease)?", ["von willebrand"], "gi"],
+  ["NSCLC", ["non-small cell lung"]],
+  ["PPH|postpartum ha?emorrhage", ["postpartum hemorrhage", "postpartum haemorrhage"], "gi"],
+  ["AKI", ["acute kidney injury"]],
+  ["BPH", ["benign prostatic hyperplasia"]],
+  ["CAD", ["coronary artery disease"]],
+  ["GERD", ["gastroesophageal reflux", "gerd"]],
+  ["hyponatra?emia", ["hyponatremia", "sodium: 13"], "gi"],
+  ["hyperkala?emia", ["hyperkalemia", "potassium: 7", "potassium: 5"], "gi"],
+  ["ana?emia", ["anemia", "hemoglobin"], "gi"]
+];
+function usSpelling(t) { return t.replace(/haem/g, "hem").replace(/oestr/g, "estr").replace(/anaem/g, "anem").replace(/kalaem/g, "kalem").replace(/natraem/g, "natrem").replace(/amenorrhoea/g, "amenorrhea").replace(/oedema/g, "edema"); }
+function dxTargets(ix, names) {
+  // the earlier a name is in the list, the more specific it is: those matches come first
+  function rankOf(sg) { var l = usSpelling(sg.low); for (var i = 0; i < names.length; i++) if (l.indexOf(usSpelling(names[i].toLowerCase())) >= 0) return i; return -1; }
+  var hits = ix.segs.filter(function (sg) { return rankOf(sg) >= 0; });
+  hits.forEach(function (sg) { sg._r = rankOf(sg); });
+  hits.sort(function (a, b) {
+    var pa = ix.docs[a.doc].kind === "Problem list" ? 1 : 0, pb = ix.docs[b.doc].kind === "Problem list" ? 1 : 0;
+    return a._r - b._r || pb - pa || (b.date > a.date ? 1 : b.date < a.date ? -1 : 0);
+  });
+  return uniqDocs(hits).slice(0, 25).map(function (sg) { return { doc: sg.doc, find: sg.text }; });
+}
 function uniqDocs(list) { var seen = {}; return list.filter(function (s) { var k = s.doc + "|" + s.text; if (seen[k]) return false; seen[k] = 1; return true; }); }
 
 function linkFacts(container, c, col) {
@@ -851,7 +990,7 @@ function linkFacts(container, c, col) {
       if (f.start > pos) frag.append(text.slice(pos, f.start));
       var a = el("a", { class: "fact", href: "#", role: "button", text: text.slice(f.start, f.end),
         title: "Show in chart: " + describeTarget(ix, f.targets[0]) + (f.targets.length > 1 ? " (+" + (f.targets.length - 1) + " more)" : "") });
-      a._targets = f.targets; a._i = -1;
+      a._targets = f.targets; a._i = -1; a.setAttribute("data-kind", f.kind);
       a.addEventListener("click", function (e) { e.preventDefault(); a._i = (a._i + 1) % a._targets.length; showInChart(a, a._targets, a._i); });
       frag.append(a); pos = f.end; count++;
     });
@@ -879,7 +1018,9 @@ function factKeys(f) {
   if (f.kind === "date") return datesIn(f.text).map(function (d) { return "d:" + d.slice(0, 7); });
   if (f.kind === "value") return f.targets.map(function (t) { return "v:" + f.num + ":" + t.doc + ":" + t.find; });
   if (f.kind === "quote") return f.targets.map(function (t) { return "q:" + t.doc + ":" + t.find; });
-  return ["n:" + f.targets[0].find.toLowerCase()];
+  if (f.kind === "visit" || f.kind === "age") return [];          // not listed on the cards
+  if (f.kind === "problem") return ["n:" + f.text.toLowerCase().replace(/ha?em/g, "hem")];
+  return ["n:" + String(f.targets[0].find || f.text).toLowerCase()];
 }
 function evidence(c) {
   if (evidenceCache[c]) return evidenceCache[c];
