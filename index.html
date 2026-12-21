@@ -150,8 +150,9 @@ details.prompt .pre{margin-top:8px;background:#fff;border:1px solid var(--line);
 .next{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:8px 18px;font-weight:600}
 
 /* facts linked to the chart */
-a.fact{color:inherit;text-decoration:underline dotted #6366f1;text-decoration-thickness:1.5px;text-underline-offset:3px;cursor:pointer;border-radius:2px}
-a.fact:hover,a.fact:focus{background:var(--accent-soft);outline:none}
+a.fact{color:#1d4ed8;text-decoration:none;cursor:pointer;border-radius:2px}
+a.fact:hover,a.fact:focus{text-decoration:underline;text-underline-offset:2px;background:var(--accent-soft);outline:none}
+a.fact:visited{color:#1d4ed8}
 a.fact.cur{background:#ffedd5}
 .factnote{font-size:12px;color:var(--ink3);text-align:center;margin:-4px 0 10px}
 mark.focus{background:#fdba74;outline:2px solid #fb923c;border-radius:2px}
@@ -1001,7 +1002,7 @@ function renderResponses(body) {
     w.append(el("button", { type: "button", class: view.which === o[0] ? "on" : "", text: o[1], onclick: function () { view.which = o[0]; renderRight(true); } }));
   });
   body.append(w);
-  body.append(el("p", { class: "factnote", text: "Underlined values, dates, doses, diagnoses and quotes open the place in the chart where they appear. A link shows where to look, not that the statement is right." }));
+  body.append(el("p", { class: "factnote", text: "Blue values, dates, doses, diagnoses and quotes open the place in the chart where they appear. A link shows where to look, not that the statement is right." }));
   if (view.which === "both") body.append(el("p", { class: "stackhint on", text: "Hide the chart or drag the divider to the left to see the two responses side by side." }));
   var pair = el("div", { class: "pair" + (view.which === "both" ? " both" : "") }); body.append(pair);
   ["A", "B"].forEach(function (s) {
