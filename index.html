@@ -157,9 +157,42 @@ a.fact.cur{background:#ffedd5}
 mark.focus{background:#fdba74;outline:2px solid #fb923c;border-radius:2px}
 .matchbar{position:sticky;top:-12px;z-index:2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:4px 8px;margin-bottom:10px;font-size:12.5px}
 .matchbar b{font-weight:600}
+
+/* first impression and evidence cards */
+.first{border:1px solid #c7d2fe;background:#f5f7ff;border-radius:10px;padding:14px 16px;margin-bottom:18px}
+.first h3{margin:0 0 4px;font-size:16px}
+.first .lock{margin-top:10px;background:var(--accent);color:#fff;border:0;border-radius:6px;padding:7px 16px;font-weight:600}
+.first .lock:disabled{opacity:.45;cursor:default}
+.locked{font-size:13.5px;background:#f5f7ff;border:1px solid #c7d2fe;border-radius:8px;padding:8px 12px;margin-bottom:16px}
+.waiting{font-size:13.5px;color:var(--ink3);border:1px dashed var(--line2);border-radius:8px;padding:12px;text-align:center}
+#sec-cards{border-top:2px solid var(--line2);margin-top:22px;padding-top:18px;scroll-margin-top:4px}
+.cards{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+@container (max-width: 700px){.cards{grid-template-columns:minmax(0,1fr)}}
+.card{border:1px solid var(--line);border-radius:8px;background:#fff;overflow:hidden}
+.card h4{margin:0;padding:7px 10px;font-size:13.5px;display:flex;justify-content:space-between;gap:8px}
+.card.A h4{background:var(--a)}.card.B h4{background:var(--b)}
+.card h4 .n{font-weight:400;color:var(--ink2)}
+.card .why{font-size:12px;color:var(--ink3);padding:6px 10px 0;margin:0}
+.card ul{list-style:none;margin:0;padding:4px 0;max-height:260px;overflow:auto}
+.card li{border-top:1px solid #f1f1f1}
+.card li:first-child{border-top:0}
+.card .item{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 10px;font-size:13px}
+.card button.item:hover{background:var(--accent-soft)}
+.card button.item.cur{background:#ffedd5}
+.card .item b{font-weight:600}
+.card .item .sub{display:block;font-size:12px;color:var(--ink3)}
+.card .none{padding:8px 10px;font-size:13px;color:var(--ink3)}
+.cardrow{margin-bottom:14px}
+.cardrow > p{margin:0 0 6px;font-weight:600;font-size:14px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:50;background:#111827;color:#fff;border-radius:10px;padding:10px 14px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:14px}
+#toast button{border:0;border-radius:6px;padding:5px 12px;font-weight:600}
+#toast .view{background:#fff;color:#111827}
+#toast .x{background:transparent;color:#d1d5db}
+.badge{display:inline-block;background:#f97316;color:#fff;border-radius:999px;font-size:10.5px;font-weight:700;padding:0 6px;margin-left:6px;vertical-align:1px}
 </style>
 </head>
 <body>
+<div id="toast" role="status" hidden><span>Evidence cards are ready for this case.</span><button type="button" class="view">View</button><button type="button" class="x" aria-label="Dismiss">✕</button></div>
 <div id="statusbar"><span id="status">Loading…</span><span id="resign" hidden></span></div>
 
 <div id="gate">
@@ -194,6 +227,7 @@ mark.focus{background:#fdba74;outline:2px solid #fb923c;border-radius:2px}
     <section class="pane" id="work" aria-label="Prompt, responses and rating">
       <div class="jump" aria-label="Jump to">
         <button type="button" id="j-resp" class="on">Prompt &amp; responses</button>
+        <button type="button" id="j-cards" hidden>Evidence cards<span class="badge" id="j-new" hidden>new</span></button>
         <button type="button" id="j-rate">Rating<span class="count" id="j-count"></span></button>
         <button type="button" id="showchart" hidden>Show chart</button>
       </div>
@@ -309,7 +343,7 @@ function doneKey(c) { return P + "done-" + c; }
 function getDraft(c) { return jget(draftKey(c)) || { ratings: {}, commentA: "", commentB: "", rationale: "", broken: false, savedAt: 0 }; }
 function setDraft(c, d) { d.savedAt = Date.now(); ls(draftKey(c), JSON.stringify(d)); }
 function getDone(c) { return jget(doneKey(c)); }
-function hasContent(d) { return d && (Object.keys(d.ratings || {}).length > 0 || !!(d.commentA || "").trim() || !!(d.commentB || "").trim() || !!(d.rationale || "").trim() || d.broken); }
+function hasContent(d) { return d && (d.firstPick != null || !!d.first || Object.keys(d.ratings || {}).length > 0 || !!(d.commentA || "").trim() || !!(d.commentB || "").trim() || !!(d.rationale || "").trim() || d.broken); }
 function caseStatus(c) { return getDone(c) ? "done" : hasContent(jget(draftKey(c))) ? "started" : "new"; }
 function nextOpen(c) {
   var i = KEYS.indexOf(c);
@@ -594,7 +628,8 @@ var ALIAS = {
   prolactin: "prolactin", calcium: "calcium", lithium: "lithium", phosphate: "phosphate", hematocrit: "hematocrit", hct: "hematocrit",
   creatinine: "creatinine", potassium: "potassium", sodium: "sodium", hemoglobin: "hemoglobin", platelets: "platelets platelet",
   triglycerides: "triglycerides", cholesterol: "cholesterol", ldh: "ldh", protein: "protein", cea: "cea carcinoembryonic",
-  pcwp: "pcwp wedge", weight: "weight", kg: "weight"
+  pcwp: "pcwp wedge", weight: "weight", kg: "weight", hctz: "hydrochlorothiazide", prbc: "packed red blood cells transfusion",
+  ee: "ethinyl estradiol", neta: "norethindrone", ppi: "omeprazole pantoprazole", dvt: "dvt thrombosis", mi: "myocardial infarction"
 };
 var STOP = new Set(("the and for with was were has had have this that from into not but are his her its she him they them their there then than " +
   "today todays today's note notes chart charted listed list lists last first second each every only also about after before since when while " +
@@ -631,8 +666,10 @@ function buildFactIndex(c) {
       var n = l.split("|")[0].trim(); if (n && !/^(diagnosis|coded)/i.test(n) && n.length >= 6) problems.push({ name: n, doc: i });
     });
     if (/medication list/i.test(d.name)) String(d.text).split("\n").forEach(function (l) {
-      var m = /^-\s*([A-Za-z][A-Za-z-]+(?:\s[A-Za-z][A-Za-z-]+)?)/.exec(l.trim());
-      if (m && m[1].length >= 5) { var nm = m[1].split(" ")[0]; if (!drugs.some(function (x) { return x.name.toLowerCase() === nm.toLowerCase(); })) drugs.push({ name: nm, doc: i }); }
+      var m = /^-\s*([A-Za-z][A-Za-z-]+(?:\s[A-Za-z0-9][A-Za-z0-9-]+)?)/.exec(l.trim());
+      if (!m || m[1].length < 5) return;
+      var parts = m[1].split(" "), nm = /^(vitamin|ferrous|calcium|magnesium|potassium|sodium|insulin|ethinyl|folic|fish|omega|sodium)$/i.test(parts[0]) && parts[1] && !/^\d/.test(parts[1]) ? parts.slice(0, 2).join(" ") : parts[0];
+      if (nm.length >= 5 && !drugs.some(function (x) { return x.name.toLowerCase() === nm.toLowerCase(); })) drugs.push({ name: nm, doc: i });
     });
   });
   return (factIndex[c] = { docs: docs, segs: segs, byDate: byDate, byMonth: byMonth, problems: problems, drugs: drugs });
@@ -668,16 +705,30 @@ function datesIn(s) {
 }
 
 var seenNames = {};
-function findFacts(text, ctx, ix) {
+var RECOMMEND = /\b(lower|lowering|higher|increase|increasing|decrease|reduce|raise|target|goal|aim|keep|if|above|below|under|over|less than|more than|or more|at least|up to|within|threshold|cut-?off|titrate|start|switch|change to|trough of|aiming|maintain|between|unless|ideally|whichever|starting dose|label|typical|usual|recommended|limit|guideline)\b|[<>≥≤]/i;
+function clauseAround(text, s0, e0) {
+  var a = Math.max(text.lastIndexOf(",", s0), text.lastIndexOf(";", s0), text.lastIndexOf("(", s0), text.lastIndexOf(". ", s0));
+  var ends = [",", ";", ")", ". "].map(function (c) { var i = text.indexOf(c, e0); return i < 0 ? text.length : i; });
+  return text.slice(a < 0 ? 0 : a + 1, Math.min.apply(null, ends));
+}
+function snippet(text, s0, e0) { var a = Math.max(0, s0 - 50), b = Math.min(text.length, e0 + 40); return (a > 0 ? "…" : "") + text.slice(a, b).trim() + (b < text.length ? "…" : ""); }
+function findFacts(text, ctx, ix, notes) {
   var found = [], m;
-  function add(start, end, targets, kind) { if (targets && targets.length) found.push({ start: start, end: end, targets: targets, kind: kind }); }
+  notes = notes || [];
+  function add(start, end, targets, kind, num) { if (targets && targets.length) found.push({ start: start, end: end, targets: targets, kind: kind, num: num }); }
   var blockText = ctx.block ? ctx.block.textContent : text;
 
   // 1. full dates and month-year mentions -> the note(s) of that day or month
   var reD = /\b(20\d\d|19\d\d)-(\d\d)-(\d\d)\b/g;
-  while ((m = reD.exec(text))) add(m.index, m.index + m[0].length, docTargets(ix, ix.byDate[m[0]] || []), "date");
+  while ((m = reD.exec(text))) {
+    add(m.index, m.index + m[0].length, docTargets(ix, ix.byDate[m[0]] || []), "date");
+    if (!ix.byDate[m[0]] && !ix.byMonth[m[0].slice(0, 7)]) notes.push({ type: "missing", kind: "date", label: m[0], snip: snippet(text, m.index, m.index + m[0].length), why: "No visit or note in the chart on this date." });
+  }
   var reM = /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(20\d\d|19\d\d)\b/g;
-  while ((m = reM.exec(text))) { var k = monthKey(m[1], m[2]); add(m.index, m.index + m[0].length, docTargets(ix, (k && ix.byMonth[k]) || []), "date"); }
+  while ((m = reM.exec(text))) {
+    var k = monthKey(m[1], m[2]); add(m.index, m.index + m[0].length, docTargets(ix, (k && ix.byMonth[k]) || []), "date");
+    if (k && !ix.byMonth[k]) notes.push({ type: "missing", kind: "date", label: m[0], snip: snippet(text, m.index, m.index + m[0].length), why: "No visit or note in the chart in this month." });
+  }
 
   // 2. quotes from the chart
   var reQ = /["“]([^"”]{6,200})["”]/g;
@@ -691,7 +742,7 @@ function findFacts(text, ctx, ix) {
   }
 
   // 3. values: blood pressures, numbers with units, numbers next to a test or drug name
-  var reN = /(?<![A-Za-z\d.,])(\d{2,3}\/\d{2,3}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(\s?(?:mg\/dL|mEq\/L|mmol\/L|g\/dL|U\/L|IU\/L|mIU\/L|[µμ]IU\/mL|ng\/dL|ng\/mL|[µμ]g\/dL|mL\/min(?:\/1\.73\s?m(?:\^?2|²))?|mm\s?Hg|bpm|\/min|kg\/m(?:\^?2|²)|%|mg|mcg|units?|seconds|fL|x\s?10\^9\/L|\/mm(?:\^?3|³)|°C))?(?![\w\/])/g;
+  var reN = /(?<![A-Za-z\d.,\-\/])(\d{2,3}\/\d{2,3}|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(\s?(?:mg\/dL|mEq\/L|mmol\/L|g\/dL|U\/L|IU\/L|mIU\/L|[µμ]IU\/mL|ng\/dL|ng\/mL|[µμ]g\/dL|mL\/min(?:\/1\.73\s?m(?:\^?2|²))?|mm\s?Hg|bpm|\/min|kg\/m(?:\^?2|²)|%|mg|mcg|units?|seconds|fL|x\s?10\^9\/L|\/mm(?:\^?3|³)|°C))?(?![\w\/])/g;
   while ((m = reN.exec(text))) {
     var num = m[1], s0 = m.index, e0 = m.index + m[0].length;
     if (/^(19|20)\d\d$/.test(num) && !m[2]) continue;                       // a year
@@ -700,16 +751,40 @@ function findFacts(text, ctx, ix) {
     if (/\d-$/.test(text.slice(Math.max(0, s0 - 1), s0)) && /^\d\d$/.test(num)) continue;
     var before = text.slice(Math.max(0, s0 - 70), s0);
     var ctxWords = new Set(words(before.split(/[.;:]\s/).pop() + " " + ctx.extra));
-    if (!ctxWords.size) continue;
+    if (!ctxWords.size && !(m[2] || /\//.test(num))) continue;
     var near = datesIn(sentenceAround(blockText, 0, blockText.length) + " " + ctx.extra);
     var cands = ix.segs.filter(function (sg) {
       if (!numRe(num.replace(/,/g, "")).test(sg.text.replace(/(\d),(\d{3})/g, "$1$2"))) return false;
       for (var w of ctxWords) if (sg.words.has(w)) return true;
       return false;
     });
-    if (!cands.length) continue;
+    var hasUnit = !!m[2] || /\//.test(num), byWords = cands.length > 0;
+    var advice = RECOMMEND.test(sentenceAround(text, s0, e0)) || RECOMMEND.test(ctx.extra);
+    if (!cands.length && hasUnit) {
+      // a value with its unit is specific enough to match on its own
+      var unit = (m[2] || "").trim().toLowerCase().replace(/\s+/g, "");
+      cands = ix.segs.filter(function (sg) {
+        var t = sg.text.replace(/(\d),(\d{3})/g, "$1$2"), re = numRe(num.replace(/,/g, "")), mm = re.exec(t);
+        if (!mm) return false;
+        if (!unit) return true;
+        var after = t.slice(mm.index + mm[0].length).trim().toLowerCase().replace(/\s+/g, "");
+        return after.indexOf(unit.replace("μ", "µ")) === 0 || after.indexOf(unit.replace("µ", "μ")) === 0 || (unit === "units" && after.indexOf("unit") === 0);
+      });
+      if (cands.length) rank(cands, ctxWords, near, ix);
+    }
+    if (!cands.length) {
+      if (hasUnit && !advice) notes.push({ type: "missing", kind: "value", label: text.slice(s0, e0).trim(), snip: snippet(text, s0, e0), why: "No matching value found in the chart." });
+      continue;
+    }
+    var said = datesIn(clauseAround(text, s0, e0) + " " + ctx.extra).filter(function (d) { return ix.byMonth[d.slice(0, 7)]; });
+    if (byWords && said.length && !advice && !cands.some(function (sg) { return sg.date && said.some(function (d) { return sg.date.indexOf(d) === 0; }); })) {
+      var onDates = []; cands.forEach(function (sg) { if (sg.date && onDates.indexOf(sg.date) < 0) onDates.push(sg.date); });
+      if (onDates.length) notes.push({ type: "otherdate", label: text.slice(s0, e0).trim(), snip: snippet(text, s0, e0), said: said, found: onDates,
+        targets: uniqDocs(cands.filter(function (sg) { return sg.date; })).map(function (sg) { return { doc: sg.doc, find: sg.text }; }) });
+    }
     rank(cands, ctxWords, near, ix);
-    add(s0, e0, uniqDocs(cands).map(function (sg) { return { doc: sg.doc, find: sg.text }; }), "value");
+    add(s0, e0, uniqDocs(cands).map(function (sg) { return { doc: sg.doc, find: sg.text }; }), "value", num.replace(/,/g, ""));
+    if (/([–-]|\bto)\s*$/.test(text.slice(Math.max(0, s0 - 4), s0)) || /^\s*([–-]|to\b)\s*\d/.test(text.slice(e0, e0 + 5)) || /\b(range|reference|normal|target|goal)\b/i.test(ctx.extra)) found[found.length - 1].range = true;
   }
 
   // 4. diagnoses on the problem list, and drugs on the medication list
@@ -741,14 +816,19 @@ function rank(list, ctxWords, near, ix) {
 }
 function uniqDocs(list) { var seen = {}; return list.filter(function (s) { var k = s.doc + "|" + s.text; if (seen[k]) return false; seen[k] = 1; return true; }); }
 
-function linkFacts(container, c) {
+function linkFacts(container, c, col) {
   var ix = buildFactIndex(c), nodes = []; seenNames = {};
   var walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
   while (walker.nextNode()) if (!walker.currentNode.parentNode.closest("a")) nodes.push(walker.currentNode);
   var count = 0;
   nodes.forEach(function (node) {
     var text = node.nodeValue; if (!/[0-9"“A-Za-z]/.test(text)) return;
-    var facts = findFacts(text, contextOf(node), ix); if (!facts.length) return;
+    var notes = [], facts = findFacts(text, contextOf(node), ix, notes);
+    if (col) {
+      notes.forEach(function (n) { col.notes.push(n); });
+      facts.forEach(function (f) { if (!f.range) col.facts.push({ kind: f.kind, num: f.num, text: text.slice(f.start, f.end), targets: f.targets, snip: snippet(text, f.start, f.end) }); });
+    }
+    if (!facts.length) return;
     var frag = document.createDocumentFragment(), pos = 0;
     facts.forEach(function (f) {
       if (f.start > pos) frag.append(text.slice(pos, f.start));
@@ -771,19 +851,106 @@ function showInChart(a, targets, i) {
   if ($("main").classList.contains("nochart")) $("showchart").click();
   view.chartTab = "docs"; view.q = ""; $("search").value = "";
   view.doc[CUR] = targets[i].doc;
-  view.focus = { find: targets[i].find, i: i, n: targets.length, label: a.textContent, a: a };
+  view.focus = { find: targets[i].find, i: i, n: targets.length, label: a.getAttribute("data-label") || a.textContent, a: a };
   renderChart();
   if (window.innerWidth <= 1000) $("chart").scrollIntoView({ block: "start" });
+}
+
+/* ===================== evidence cards ===================== */
+var evidenceCache = {};
+function factKeys(f) {
+  if (f.kind === "date") return datesIn(f.text).map(function (d) { return "d:" + d.slice(0, 7); });
+  if (f.kind === "value") return f.targets.map(function (t) { return "v:" + f.num + ":" + t.doc + ":" + t.find; });
+  if (f.kind === "quote") return f.targets.map(function (t) { return "q:" + t.doc + ":" + t.find; });
+  return ["n:" + f.targets[0].find.toLowerCase()];
+}
+function evidence(c) {
+  if (evidenceCache[c]) return evidenceCache[c];
+  var row = DATA.cases[c].row, ix = buildFactIndex(c), out = {};
+  ["A", "B"].forEach(function (s) {
+    var div = document.createElement("div"); div.className = "md";
+    div.innerHTML = markdown(s === "A" ? row.completion_a : row.completion_b);
+    var col = { facts: [], notes: [] }; linkFacts(div, c, col); out[s] = col;
+  });
+  function keyset(col) { var k = new Set(); col.facts.forEach(function (f) { factKeys(f).forEach(function (x) { k.add(x); }); }); return k; }
+  var keysA = keyset(out.A), keysB = keyset(out.B), ORDER = { value: 0, date: 1, drug: 2, problem: 3, quote: 4 };
+  function mentions(otherText, f) {
+    var t = otherText.replace(/(\d),(\d{3})/g, "$1$2"), low = t.toLowerCase();
+    if (f.kind === "value") return numRe(f.num).test(t);
+    if (f.kind === "date") { var mine = datesIn(f.text).map(function (d) { return d.slice(0, 7); }), theirs = datesIn(t).map(function (d) { return d.slice(0, 7); });
+      return mine.some(function (d) { return theirs.indexOf(d) >= 0; }); }
+    return low.indexOf(f.text.toLowerCase()) >= 0;
+  }
+  function only(col, other, otherText) {
+    var seen = new Set(), items = [];
+    col.facts.forEach(function (f) {
+      var ks = factKeys(f); if (!ks.length || ks.some(function (k) { return other.has(k); }) || mentions(otherText, f) || seen.has(ks[0])) return;
+      seen.add(ks[0]); items.push(f);
+    });
+    return items.sort(function (a, b) { return ORDER[a.kind] - ORDER[b.kind]; });
+  }
+  function uniqNotes(col, type) { var seen = {}; return col.notes.filter(function (n) { if (n.type !== type || seen[n.label + n.snip]) return false; seen[n.label + n.snip] = 1; return true; }); }
+  return (evidenceCache[c] = {
+    onlyA: only(out.A, keysB, row.completion_b), onlyB: only(out.B, keysA, row.completion_a),
+    missA: uniqNotes(out.A, "missing"), missB: uniqNotes(out.B, "missing"),
+    dateA: uniqNotes(out.A, "otherdate"), dateB: uniqNotes(out.B, "otherdate"), ix: ix
+  });
+}
+function cardItem(main, sub, targets, ix) {
+  var li = el("li");
+  if (targets && targets.length) {
+    var b = el("button", { type: "button", class: "item", "data-label": main, title: "Show in chart: " + describeTarget(ix, targets[0]) + (targets.length > 1 ? " (+" + (targets.length - 1) + " more)" : "") },
+      [el("b", { text: main }), sub ? el("span", { class: "sub", text: sub }) : null]);
+    b._targets = targets; b._i = -1;
+    b.addEventListener("click", function () {
+      b._i = (b._i + 1) % b._targets.length; showInChart(b, b._targets, b._i);
+      var d = getDraft(CUR); if (!getDone(CUR)) { d.cardClicks = (d.cardClicks || 0) + 1; setDraft(CUR, d); }
+    });
+    li.append(b);
+  } else li.append(el("div", { class: "item" }, [el("b", { text: main }), sub ? el("span", { class: "sub", text: sub }) : null]));
+  return li;
+}
+function card(side, title, why, items, toLi) {
+  var c = el("div", { class: "card " + side }, [el("h4", {}, [el("span", { text: title }), el("span", { class: "n", text: String(items.length) })])]);
+  if (why) c.append(el("p", { class: "why", text: why }));
+  var ul = el("ul"); items.forEach(function (x) { ul.append(toLi(x)); });
+  if (!items.length) ul.append(el("li", {}, [el("div", { class: "none", text: "None" })]));
+  c.append(ul); return c;
+}
+function renderCards(body) {
+  var ev = evidence(CUR), ix = ev.ix;
+  var KIND = { value: "Value", date: "Date", drug: "Drug", problem: "Diagnosis", quote: "Quote" };
+  function factLi(f) { var t = f.targets[0], d = ix.docs[t.doc]; return cardItem(f.text, KIND[f.kind] + " · " + (t.find ? t.find.replace(/^[-#\s]+/, "").slice(0, 110) : d.name) + " (" + d.name + (d.date ? ", " + fmtDate(d.date) : "") + ")", f.targets, ix); }
+  function missLi(n) { return cardItem(n.label, n.why + " " + n.snip, null, ix); }
+  function dateLi(n) { return cardItem(n.label, "Response gives " + n.said.join(", ") + "; the chart has it on " + n.found.join(", ") + ". " + n.snip, n.targets, ix); }
+  body.append(el("h2", { class: "section-title", text: "Evidence cards" }),
+    el("p", { class: "small muted", style: "margin:-4px 0 12px", text: "Worked out automatically by matching the two responses against the chart. They show what each response mentions and what could not be matched; they do not say which response is right. Click an item to see it in the chart." }));
+  function row(title, a, b) { body.append(el("div", { class: "cardrow" }, [el("p", { text: title }), el("div", { class: "cards" }, [a, b])])); }
+  row("Mentioned in only one response",
+    card("A", "Only in Response A", "", ev.onlyA, factLi), card("B", "Only in Response B", "", ev.onlyB, factLi));
+  row("Not found in the chart",
+    card("A", "Response A", "Check these: many are recommendations, calculations or general knowledge rather than errors.", ev.missA, missLi),
+    card("B", "Response B", "Check these: many are recommendations, calculations or general knowledge rather than errors.", ev.missB, missLi));
+  row("In the chart, but on a different date",
+    card("A", "Response A", "The value is in the chart, but not on the date the response gives. Check which is right.", ev.dateA, dateLi),
+    card("B", "Response B", "The value is in the chart, but not on the date the response gives. Check which is right.", ev.dateB, dateLi));
 }
 
 /* ===================== right pane ===================== */
 $("j-resp").addEventListener("click", function () { $("sec-resp").scrollIntoView({ block: "start" }); });
 $("j-rate").addEventListener("click", function () { $("sec-rate").scrollIntoView({ block: "start" }); });
+$("j-cards").addEventListener("click", function () { var c = $("sec-cards"); if (c) c.scrollIntoView({ block: "start" }); cardsSeen(); });
+$("toast").querySelector(".view").addEventListener("click", function () { $("toast").hidden = true; $("j-cards").click(); });
+$("toast").querySelector(".x").addEventListener("click", function () { $("toast").hidden = true; });
+function cardsSeen() { var d = getDraft(CUR); if (!d.cardsSeen && d.first) { d.cardsSeen = new Date().toISOString(); setDraft(CUR, d); } $("j-new").hidden = true; }
 $("rbody").addEventListener("scroll", markJump);
 function markJump() {
-  var r = $("sec-rate"); if (!r) return;
-  var inRate = r.getBoundingClientRect().top - $("rbody").getBoundingClientRect().top < $("rbody").clientHeight * 0.4;
-  $("j-resp").classList.toggle("on", !inRate); $("j-rate").classList.toggle("on", inRate);
+  var body = $("rbody").getBoundingClientRect(), at = "resp";
+  [["cards", "sec-cards"], ["rate", "sec-rate"]].forEach(function (x) {
+    var e = $(x[1]); if (e && e.getBoundingClientRect().top - body.top < $("rbody").clientHeight * 0.4) at = x[0];
+  });
+  $("j-resp").classList.toggle("on", at === "resp"); $("j-cards").classList.toggle("on", at === "cards"); $("j-rate").classList.toggle("on", at === "rate");
+  if (at === "cards") cardsSeen();
 }
 function updateCount() {
   var d = getDone(CUR), n = DATA.axes.length;
@@ -794,7 +961,13 @@ function updateCount() {
 function renderRight(keepScroll) {
   var body = $("rbody"), top = body.scrollTop; body.textContent = "";
   var resp = el("section", { id: "sec-resp" }), rate = el("section", { id: "sec-rate" });
-  body.append(resp, rate);
+  body.append(resp);
+  var unlocked = !!(getDone(CUR) || getDraft(CUR).first);
+  if (unlocked) { var cards = el("section", { id: "sec-cards" }); body.append(cards); renderCards(cards); }
+  body.append(rate);
+  $("j-cards").hidden = !unlocked;
+  $("j-new").hidden = !(unlocked && !getDone(CUR) && !getDraft(CUR).cardsSeen);
+  $("toast").hidden = true;
   renderResponses(resp);
   if (getDone(CUR)) renderDone(rate); else renderRating(rate);
   updateCount();
@@ -853,7 +1026,27 @@ function renderRating(body) {
     submit.disabled = miss.length > 0;
   }
   function save() { setDraft(CUR, d); check(); renderCaseBar(); updateCount(); }
-  body.append(el("div", { class: "intro", text: "Read the prompt and both responses, and check what they say against the chart. Then rate the pair on every question below and give your reasons." }));
+  var overallAx = axes.filter(function (a) { return a.id === "overall"; })[0] || axes[axes.length - 1];
+  if (!d.first) {
+    var pick = { ratings: {} }; if (d.firstPick != null) pick.ratings.__first = d.firstPick;
+    var lock = el("button", { type: "button", class: "lock", text: "Lock my first impression", disabled: d.firstPick == null });
+    var fax = { id: "__first", text: overallAx.text };
+    body.append(el("div", { class: "first" }, [
+      el("h3", { text: "Step 1 · Your first impression" }),
+      el("p", { class: "small muted", style: "margin:0 0 10px", text: "From your own reading of the prompt, the responses and the chart. Once locked it can't be changed. Evidence cards and the full rating open next; your full rating doesn't have to match it." }),
+      axisBlock(fax, pick, function () { d.firstPick = pick.ratings.__first; setDraft(CUR, d); lock.disabled = false; }),
+      lock]));
+    lock.addEventListener("click", function () {
+      if (d.firstPick == null) return;
+      d.first = { v: d.firstPick, at: new Date().toISOString() }; setDraft(CUR, d);
+      renderCaseBar(); renderRight(true);
+      $("toast").hidden = false;
+    });
+    body.append(el("div", { class: "waiting", text: "Step 2 · The evidence cards and the full rating open after you lock your first impression." }));
+    return;
+  }
+  body.append(el("div", { class: "locked" }, [el("b", { text: "Your first impression (locked): " }), (d.first.v + 1) + " · " + SCALE[d.first.v]]));
+  body.append(el("div", { class: "intro", text: "Step 2 · Rate the pair on every question below and give your reasons. Use the evidence cards above if they help; your ratings don't have to match your first impression." }));
   var lg = el("div", { class: "legend" });
   [0, 7, 1, 6, 2, 5, 3, 4].forEach(function (v) { lg.append(el("span", {}, [el("b", { text: (v + 1) + " = " }), SCALE[v]])); });
   body.append(el("h2", { class: "section-title", text: "Your rating" }), lg);
@@ -870,7 +1063,9 @@ function renderRating(body) {
   submit.addEventListener("click", function () {
     if (submit.disabled) return;
     var rec = { case: CUR, comment_a: (d.commentA || "").trim(), comment_b: (d.commentB || "").trim(), rationale: (d.rationale || "").trim(),
-                task_is_broken: !!d.broken, submitted_at: new Date().toISOString() };
+                task_is_broken: !!d.broken, submitted_at: new Date().toISOString(),
+                first_impression_overall: d.first ? d.first.v : null, first_impression_at: d.first ? d.first.at : null,
+                evidence_cards_seen_at: d.cardsSeen || null, evidence_card_clicks: d.cardClicks || 0 };
     axes.forEach(function (a) { rec[a.id] = d.ratings[a.id]; });
     ls(doneKey(CUR), JSON.stringify(rec)); ls(draftKey(CUR), null);
     var ob = jget(OUTBOX) || []; ob.push({ case: CUR, record: rec }); ls(OUTBOX, JSON.stringify(ob));
@@ -881,10 +1076,11 @@ function renderRating(body) {
 }
 function renderDone(body) {
   var r = getDone(CUR), nx = nextOpen(CUR);
-  var rows = DATA.axes.map(function (a) {
+  var rows = r.first_impression_overall != null ? [el("tr", {}, [el("td", { text: "First impression (overall)" }), el("td", { text: (r.first_impression_overall + 1) + " · " + SCALE[r.first_impression_overall] })])] : [];
+  rows = rows.concat(DATA.axes.map(function (a) {
     var name = a.id === "overall" ? "Overall" : ((/better on ([^?]+)\?/.exec(a.text) || [])[1] || a.id);
     return el("tr", {}, [el("td", { text: name }), el("td", { text: r[a.id] != null ? (r[a.id] + 1) + " · " + SCALE[r[a.id]] : "" })]);
-  });
+  }));
   [["Comments on Response A", r.comment_a], ["Comments on Response B", r.comment_b], ["Reasons", r.rationale], ["Task is broken", r.task_is_broken ? "Yes" : ""]]
     .forEach(function (x) { if (x[1]) rows.push(el("tr", {}, [el("td", { text: x[0] }), el("td", { class: "pre", text: x[1] })])); });
   var done = KEYS.filter(function (c) { return getDone(c); }).length;

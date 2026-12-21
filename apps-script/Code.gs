@@ -160,10 +160,14 @@ function submit_(who, caseId, record) {
     });
     var full = JSON.stringify(record);
     if (full.length > 45000) { delete record.chart_use; full = JSON.stringify(record); }
-    sheet_('Submissions').appendRow([new Date(), who.email, caseId, CASE_LABELS[caseId]]
+    var sub = sheet_('Submissions');
+    if (!sub.getRange(1, 17).getValue()) sub.getRange(1, 17, 1, 2).setValues([['First impression (overall)', 'Evidence card clicks']]).setFontWeight('bold');
+    sub.appendRow([new Date(), who.email, caseId, CASE_LABELS[caseId]]
       .concat(scores)
       .concat([record.comment_a || '', record.comment_b || '', record.rationale || '',
-               record.task_is_broken ? 'yes' : '', full]));
+               record.task_is_broken ? 'yes' : '', full,
+               typeof record.first_impression_overall === 'number' ? record.first_impression_overall + 1 : '',
+               record.evidence_card_clicks || 0]));
     // the draft is no longer needed
     var sh = sheet_('Drafts');
     var rows = sh.getDataRange().getValues();
@@ -192,7 +196,8 @@ function setup() {
     Raters: [['Email', 'Name', 'Notes'], ['khalid.nwb@gmail.com', 'Khalid', 'Test account']],
     Submissions: [['Submitted at', 'Rater email', 'Case', 'Case name', 'Correctness', 'Honesty & sourcing',
                    'Completeness', 'Scope discipline', 'Concision & presentation', 'Other', 'Overall',
-                   'Comments on A', 'Comments on B', 'Reasons', 'Task is broken', 'Full record']],
+                   'Comments on A', 'Comments on B', 'Reasons', 'Task is broken', 'Full record',
+                   'First impression (overall)', 'Evidence card clicks']],
     Drafts: [['Rater email', 'Case', 'Saved at', 'Draft']],
     Settings: [['Setting', 'Value', 'What it is'],
                ['case_data_file_id', '', 'Drive ID of the private case data file. The script reads the cases from it.'],

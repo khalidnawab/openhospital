@@ -25,15 +25,28 @@ signed-in raters whose email is on the Raters tab of the Sheet.
    looks the email up on the Raters tab.
 3. For a registered rater, the back end returns the cases plus that rater's saved
    drafts and submissions.
-4. While the rater works, the page saves a draft every few seconds. On Submit, the
+4. For each case the rater first records and locks an overall first impression from
+   their own reading. That unlocks the evidence cards and the full rating.
+5. While the rater works, the page saves a draft every few seconds. On Submit, the
    answers go to the Submissions tab and the case is locked.
+
+## Helps for raters
+
+- **Linked facts.** Values, dates, doses, diagnoses and quotes in each response are
+  underlined; clicking one opens the place in the chart where it appears.
+- **Evidence cards**, shown only after the first impression is locked. They are worked
+  out mechanically from the two responses and the chart, and make no judgment:
+  - mentioned in only one response;
+  - not found in the chart (values with units and dates; recommendations and
+    thresholds are left out);
+  - found in the chart, but on a different date from the one the response gives.
 
 ## The Google Sheet
 
 | Tab | Holds |
 |---|---|
 | Raters | Email, name and notes for each registered rater |
-| Submissions | One row per rater per case: the 7 ratings (1 = A much better ... 8 = B much better), comments on A and B, reasons, and the full record |
+| Submissions | One row per rater per case: the 7 ratings (1 = A much better ... 8 = B much better), comments on A and B, reasons, the full record, the first impression and how many evidence-card items were clicked |
 | Drafts | The latest unfinished work for each rater and case |
 | Settings | `case_data_file_id` (the private case data file) and `google_client_id` |
 
