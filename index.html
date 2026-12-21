@@ -967,7 +967,7 @@ $("toast").querySelector(".view").addEventListener("click", function () { $("toa
 $("toast").querySelector(".x").addEventListener("click", function () { $("toast").hidden = true; });
 var toastTimer = null;
 function showToast() { $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { $("toast").hidden = true; }, 10000); }
-$("rbody").addEventListener("click", function (e) { if (e.target.closest("#sec-rate")) $("toast").hidden = true; });
+$("rbody").addEventListener("click", function (e) { if (e.target.closest("#sec-rate") && !e.target.closest(".lock")) $("toast").hidden = true; });
 function cardsSeen() { var d = getDraft(CUR); if (!d.cardsSeen && d.first) { d.cardsSeen = new Date().toISOString(); setDraft(CUR, d); } $("j-new").hidden = true; }
 $("rbody").addEventListener("scroll", markJump);
 function markJump() {
