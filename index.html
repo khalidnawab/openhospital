@@ -1080,12 +1080,13 @@ function evidence(c) {
   });
   function keyset(col) { var k = new Set(); col.facts.forEach(function (f) { factKeys(f).forEach(function (x) { k.add(x); }); }); return k; }
   var keysA = keyset(out.A), keysB = keyset(out.B), ORDER = { value: 0, date: 1, drug: 2, problem: 3, quote: 4 };
+  function us(x) { return x.toLowerCase().replace(/aem/g, "em").replace(/oed/g, "ed").replace(/oestr/g, "estr").replace(/haem/g, "hem"); }
   function mentions(otherText, f) {
-    var t = otherText.replace(/(\d),(\d{3})/g, "$1$2"), low = t.toLowerCase();
+    var t = otherText.replace(/(\d),(\d{3})/g, "$1$2"), low = us(t);
     if (f.kind === "value") return numRe(f.num).test(t);
     if (f.kind === "date") { var mine = datesIn(f.text).map(function (d) { return d.slice(0, 7); }), theirs = datesIn(t).map(function (d) { return d.slice(0, 7); });
       return mine.some(function (d) { return theirs.indexOf(d) >= 0; }); }
-    return low.indexOf(f.text.toLowerCase()) >= 0;
+    return low.indexOf(us(f.text)) >= 0;
   }
   function only(col, other, otherText) {
     var seen = new Set(), items = [];
